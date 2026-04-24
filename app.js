@@ -1,0 +1,1583 @@
+'use strict';
+
+// ═══════════════════════════════════════════════════════
+//  Constants
+// ═══════════════════════════════════════════════════════
+const SCALES = ['year', 'month', 'week', 'day', 'hour', 'minute'];
+const SCALE_LABELS = { year:'年', month:'月', week:'周', day:'日', hour:'时', minute:'分' };
+const SCALE_ORDER  = { year: 0, month: 1, week: 2, day: 3, hour: 4, minute: 5 };
+const KW_LAZY_BATCH_SIZE = 16;
+const CONTENT_LAZY_BATCH_SIZE = 250;
+
+const STOPWORDS = new Set([
+  // 代词
+  '我','你','他','她','它','我们','你们','他们','她们','它们','自己','大家',
+  // 指示词
+  '这','那','这个','那个','这些','那些','这里','那里','这么','那么',
+  '这样','那样','这儿','那儿','此','该',
+  // 疑问词
+  '谁','什么','哪','哪里','哪个','哪些','怎么','怎样','多少','几','为什么','如何',
+  // 助词
+  '的','地','得','了','着','过','吗','呢','啊','哦','嗯','呀','吧','啦',
+  '嘛','哈','呵','哟','哎','哇','喔','哈哈','哈哈哈','呵呵','嘻嘻','嘿嘿',
+  '哦哦','嗯嗯','啊啊','哎哎',
+  // 介词/连词
+  '在','从','到','向','对','为','以','用','按','由','跟','与','和','及',
+  '而','或','但','虽','如','若','当','因','所','虽然','但是','因为','所以',
+  '然而','不过','而且','并且','如果','即使','尽管','只要','只有',
+  '除非','无论','不论','不管','于是','因此','从而',
+  // 副词
+  '就','才','都','又','也','还','只','不','没','已经','还是','只是','还有',
+  '非常','很','太','更','最','真','挺','比较','相当','一直','一定','必须',
+  '应该','可以','可能','也许','大概','确实','果然','其实','本来','原来',
+  '终于','竟然','居然','忽然','突然','反而','反正',
+  // 常见动词（高频但无分析价值）
+  '是','有','说','要','去','来','会','能','知道','觉得','感觉','认为',
+  '想','看','做','用','给','让','把','被','使','叫','像',
+  // 时间词
+  '今天','明天','昨天','今年','去年','明年','现在','以前','以后','之前','之后',
+  '刚','马上','立刻','已经','曾经','将','早','晚','上午','下午','晚上',
+  // 数量词（单字）
+  '一','二','三','四','五','六','七','八','九','十','百','千','万','第',
+  '个','件','次','种','点','分','条','块','些',
+  // 常见低信息短语
+  '一个','一下','一些','不是','不行','没有','几个','一点','就是',
+  // 英文虚词
+  'i','me','my','you','your','he','she','it','we','they','the','a','an',
+  'is','are','was','were','be','been','being','have','has','had','do','did',
+  'and','or','but','so','as','if','in','on','at','to','for','of','with',
+  'this','that','these','those','not','no','yes','ok',
+]);
+
+// 非文本消息类型映射
+const MSG_TYPE_LABELS = {
+  '图片':   '[图片]',
+  '语音':   '[语音消息]',
+  '视频':   '[视频]',
+  '文件':   '[文件]',
+  '表情':   '[表情]',
+  '动画表情':'[动画表情]',
+  '位置':   '[位置]',
+  '链接':   '[链接]',
+  '音乐':   '[音乐]',
+  '小程序': '[小程序]',
+  '撤回':   '[撤回消息]',
+  '转账':   '[转账]',
+  '红包':   '[红包]',
+};
+
+// ═══════════════════════════════════════════════════════
+//  Utilities
+// ═══════════════════════════════════════════════════════
+function parseTime(val) {
+  if (!val && val !== 0) return null;
+  if (val instanceof Date) return isNaN(val) ? null : val;
+  if (typeof val === 'number') {
+    // Excel serial date (days since 1900-01-01, with leap-year bug)
+    const d = new Date(Math.round((val - 25569) * 86400000));
+    return isNaN(d) ? null : d;
+  }
+  if (typeof val === 'string') {
+    const cleaned = val.trim().replace(/\//g, '-');
+    const d = new Date(cleaned);
+    return isNaN(d) ? null : d;
+  }
+  return null;
+}
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+function getTimeKey(date, scale) {
+  if (!date) return null;
+  const y  = date.getFullYear();
+  const mo = pad2(date.getMonth() + 1);
+  const d  = pad2(date.getDate());
+  const h  = pad2(date.getHours());
+  const m  = pad2(date.getMinutes());
+  switch (scale) {
+    case 'year':   return `${y}`;
+    case 'month':  return `${y}-${mo}`;
+    case 'week': {
+      // ISO 8601 week number
+      const thu = new Date(date);
+      thu.setDate(date.getDate() - ((date.getDay() + 6) % 7) + 3);
+      const jan4 = new Date(thu.getFullYear(), 0, 4);
+      const wk = 1 + Math.round((thu - jan4) / 604800000);
+      return `${thu.getFullYear()}-W${pad2(wk)}`;
+    }
+    case 'day':    return `${y}-${mo}-${d}`;
+    case 'hour':   return `${y}-${mo}-${d} ${h}时`;
+    case 'minute': return `${y}-${mo}-${d} ${h}:${m}`;
+    default:       return null;
+  }
+}
+
+function countChars(text) {
+  if (!text) return 0;
+  return String(text).replace(/\s/g, '').length;
+}
+
+function getMsgCharCount(msg) {
+  if (msg._charCount == null) msg._charCount = countChars(msg.content);
+  return msg._charCount;
+}
+
+function fmtNum(n) {
+  return n.toLocaleString('zh-CN');
+}
+
+function formatDateTime(date) {
+  if (!date) return '';
+  return `${pad2(date.getMonth()+1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+// ═══════════════════════════════════════════════════════
+//  Excel Parser
+// ═══════════════════════════════════════════════════════
+function createSessionShell(fileName, info = []) {
+  return {
+    id:       fileName,
+    filename: fileName,
+    wxid:     String(info[1] || '').trim(),
+    nickname: String(info[3] || '').trim(),
+    remark:   String(info[5] || '').trim(),
+    messages: [],
+    _groupCache: new Map(),
+    _keywordCache: new Map(),
+    _charTotalCache: new Map(),
+    _sortedCache: new Map(),
+    _msgMaxCache: new Map(),
+  };
+}
+
+function hydrateSession(session) {
+  session._groupCache = new Map();
+  session._keywordCache = new Map();
+  session._charTotalCache = new Map();
+  session._sortedCache = new Map();
+  session._msgMaxCache = new Map();
+  for (const msg of session.messages) {
+    if (msg.time && !(msg.time instanceof Date)) msg.time = new Date(msg.time);
+    if (msg._charCount == null) msg._charCount = countChars(msg.content);
+  }
+  return session;
+}
+
+function parseExcelBuffer(buffer, fileName) {
+  const data = new Uint8Array(buffer);
+  const wb   = XLSX.read(data, { type: 'array', cellDates: true, dense: false });
+  const ws   = wb.Sheets[wb.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+
+  // Row 2 (index 1) — session metadata
+  const session = createSessionShell(fileName, rows[1] || []);
+
+  // Rows 5+ (index 4) — messages
+  for (let i = 4; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || row.every(c => c === '' || c == null)) continue;
+    const time = parseTime(row[1]);
+    const content = String(row[7] || '');
+    session.messages.push({
+      seq:            row[0],
+      time,
+      senderNickname: String(row[2] || '').trim(),
+      senderWxid:     String(row[3] || '').trim(),
+      senderRemark:   String(row[4] || '').trim(),
+      senderRole:     String(row[5] || '').trim(),
+      msgType:        String(row[6] || '').trim(),
+      content,
+      _charCount:     countChars(content),
+    });
+  }
+
+  return session;
+}
+
+function getFileBaseName(fileName) {
+  return String(fileName || '').replace(/\.[^.]+$/, '');
+}
+
+function getContentFileLabel(session) {
+  return getFileBaseName(session.filename || session.id);
+}
+
+function parseSingleUserTxt(text, fileName) {
+  const username = getFileBaseName(fileName).trim() || fileName;
+  const session = createSessionShell(fileName);
+  session.nickname = username;
+  session.remark = username;
+
+  const normalized = String(text || '').replace(/^\uFEFF/, '');
+  const lines = normalized.split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    if (!rawLine || !rawLine.trim()) continue;
+
+    const match = rawLine.match(/^(.*?)(?:\t+|\s{2,})(\d{4}[-/]\d{2}[-/]\d{2}\s+\d{2}:\d{2}:\d{2})\s*$/);
+    if (!match) throw new Error(`TXT 第 ${i + 1} 行格式不正确`);
+
+    const content = String(match[1] || '');
+    const time = parseTime(match[2]);
+    if (!time) throw new Error(`TXT 第 ${i + 1} 行时间无法解析`);
+
+    session.messages.push({
+      seq: i + 1,
+      time,
+      senderNickname: username,
+      senderWxid: '',
+      senderRemark: username,
+      senderRole: 'self',
+      msgType: 'text',
+      content,
+      _charCount: countChars(content),
+    });
+  }
+
+  if (!session.messages.length) throw new Error('TXT 中未解析到任何消息');
+  return session;
+}
+
+function loadExcelFileInWorker(file, buffer) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker('excel-worker.js');
+    worker.onmessage = e => {
+      worker.terminate();
+      const { ok, session, error } = e.data || {};
+      if (ok) resolve(hydrateSession(session));
+      else reject(new Error(error || 'Worker 解析失败'));
+    };
+    worker.onerror = e => {
+      worker.terminate();
+      reject(new Error(e.message || 'Worker 加载失败'));
+    };
+    worker.postMessage({ fileName: file.name, buffer });
+  });
+}
+
+async function loadExcelFile(file) {
+  let buffer;
+  try {
+    buffer = await file.arrayBuffer();
+  } catch {
+    throw new Error('文件读取失败');
+  }
+
+  if (window.Worker) {
+    try {
+      return await loadExcelFileInWorker(file, buffer);
+    } catch (err) {
+      console.warn('Excel worker failed, falling back to main thread:', err);
+    }
+  }
+
+  return hydrateSession(parseExcelBuffer(buffer, file.name));
+}
+
+async function loadTxtFile(file) {
+  let text;
+  try {
+    text = await file.text();
+  } catch {
+    throw new Error('TXT 文件读取失败');
+  }
+
+  return hydrateSession(parseSingleUserTxt(text, file.name));
+}
+
+async function loadSessionFile(file) {
+  if (/\.txt$/i.test(file.name)) return loadTxtFile(file);
+  if (/\.(xlsx|xls)$/i.test(file.name)) return loadExcelFile(file);
+  throw new Error('仅支持 .xlsx / .xls / .txt 文件');
+}
+
+// ═══════════════════════════════════════════════════════
+//  Analyzer
+// ═══════════════════════════════════════════════════════
+function groupByScale(messages, scale) {
+  const groups = new Map();
+  for (const msg of messages) {
+    const key = getTimeKey(msg.time, scale);
+    if (!key) continue;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(msg);
+  }
+  return groups;
+}
+
+function getGroupedMessages(session, scale) {
+  if (!session._groupCache) session._groupCache = new Map();
+  if (!session._groupCache.has(scale)) {
+    session._groupCache.set(scale, groupByScale(session.messages, scale));
+  }
+  return session._groupCache.get(scale);
+}
+
+function isTextMsg(msgType) {
+  if (!msgType) return true;
+  const t = msgType.toLowerCase();
+  return t === '' || t.includes('文本') || t.includes('text');
+}
+
+function getMsgDisplay(msg) {
+  if (isTextMsg(msg.msgType)) return msg.content;
+  for (const [k, v] of Object.entries(MSG_TYPE_LABELS)) {
+    if (msg.msgType.includes(k)) return v;
+  }
+  return `[${msg.msgType || '未知类型'}]`;
+}
+
+// Chinese word segmentation with Intl.Segmenter, fallback to bigrams
+let _segmenter = undefined;
+function getSegmenter() {
+  if (_segmenter !== undefined) return _segmenter;
+  try {
+    const s = new Intl.Segmenter('zh-CN', { granularity: 'word' });
+    const test = [...s.segment('测试分词')];
+    _segmenter = test.some(t => t.isWordLike) ? s : null;
+  } catch { _segmenter = null; }
+  return _segmenter;
+}
+
+function extractKeywords(messages, topN = 20, minCount = 1) {
+  const textMsgs = messages.filter(m => isTextMsg(m.msgType));
+  if (!textMsgs.length) return [];
+
+  const text = textMsgs.map(m => m.content).join('\n');
+  const freq = {};
+  const seg  = getSegmenter();
+
+  if (seg) {
+    for (const s of seg.segment(text)) {
+      if (!s.isWordLike) continue;
+      const w = s.segment.trim();
+      if (w.length < 2) continue;
+      if (STOPWORDS.has(w)) continue;
+      if (/^[\d\s\p{P}\p{S}]+$/u.test(w)) continue;
+      freq[w] = (freq[w] || 0) + 1;
+    }
+  } else {
+    // Bigram fallback
+    const cjk = text.replace(/[^\u4e00-\u9fff\u3400-\u4dbf]/g, ' ');
+    const tokens = cjk.split(/\s+/).filter(Boolean);
+    for (const tok of tokens) {
+      for (let i = 0; i < tok.length - 1; i++) {
+        const bi = tok.slice(i, i + 2);
+        if (!/^[\u4e00-\u9fff]{2}$/.test(bi)) continue;
+        if (STOPWORDS.has(bi)) continue;
+        freq[bi] = (freq[bi] || 0) + 1;
+      }
+    }
+  }
+
+  return Object.entries(freq)
+    .filter(([, count]) => count >= minCount)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, topN)
+    .map(([word, count]) => ({ word, count }));
+}
+
+function getCachedKeywords(session, scale, period, messages, topN, minCount) {
+  if (!session._keywordCache) session._keywordCache = new Map();
+  const key = `${scale}\u0001${period}\u0001${topN}\u0001${minCount}`;
+  if (!session._keywordCache.has(key)) {
+    session._keywordCache.set(key, extractKeywords(messages, topN, minCount));
+  }
+  return session._keywordCache.get(key);
+}
+
+function getCachedCharTotal(session, scale, period, messages) {
+  if (!session._charTotalCache) session._charTotalCache = new Map();
+  const key = `${scale}\u0001${period}`;
+  if (!session._charTotalCache.has(key)) {
+    session._charTotalCache.set(
+      key,
+      messages.reduce((sum, msg) => sum + getMsgCharCount(msg), 0)
+    );
+  }
+  return session._charTotalCache.get(key);
+}
+
+function getSortedMessages(session, scale, period) {
+  if (!session._sortedCache) session._sortedCache = new Map();
+  const key = `${scale}\u0001${period}`;
+  if (!session._sortedCache.has(key)) {
+    const groups = getGroupedMessages(session, scale);
+    const msgs = (groups.get(period) || []).slice().sort(
+      (a, b) => (a.time?.getTime() || 0) - (b.time?.getTime() || 0)
+    );
+    session._sortedCache.set(key, msgs);
+  }
+  return session._sortedCache.get(key);
+}
+
+function getMaxMessageCount(session, scale) {
+  if (!session._msgMaxCache) session._msgMaxCache = new Map();
+  if (!session._msgMaxCache.has(scale)) {
+    let max = 0;
+    getGroupedMessages(session, scale).forEach(msgs => {
+      if (msgs.length > max) max = msgs.length;
+    });
+    session._msgMaxCache.set(scale, max);
+  }
+  return session._msgMaxCache.get(scale);
+}
+
+function getPeriodStartDate(key, scale) {
+  if (!key) return null;
+  if (scale === 'year') return new Date(Number(key), 0, 1);
+  if (scale === 'month') {
+    const [y, mo] = key.split('-').map(Number);
+    return new Date(y, mo - 1, 1);
+  }
+  if (scale === 'week') {
+    const match = key.match(/^(\d{4})-W(\d{2})$/);
+    if (!match) return null;
+    const year = Number(match[1]);
+    const week = Number(match[2]);
+    const jan4 = new Date(year, 0, 4);
+    const monday = new Date(jan4);
+    monday.setDate(jan4.getDate() - ((jan4.getDay() + 6) % 7) + (week - 1) * 7);
+    return monday;
+  }
+  if (scale === 'day') {
+    const [y, mo, d] = key.split('-').map(Number);
+    return new Date(y, mo - 1, d);
+  }
+  if (scale === 'hour') {
+    const [datePart, hourPart] = key.split(' ');
+    const [y, mo, d] = datePart.split('-').map(Number);
+    return new Date(y, mo - 1, d, Number(hourPart.replace('时', '')));
+  }
+  if (scale === 'minute') {
+    const [datePart, timePart] = key.split(' ');
+    const [y, mo, d] = datePart.split('-').map(Number);
+    const [h, mn] = timePart.split(':').map(Number);
+    return new Date(y, mo - 1, d, h, mn);
+  }
+  return null;
+}
+
+// ═══════════════════════════════════════════════════════
+//  Application State
+// ═══════════════════════════════════════════════════════
+const state = {
+  sessions:  [],
+  selected:  new Set(),
+  scales:    new Set(),
+  activeTab: 'wordcount',
+  wc: { fileId: null },
+  kw: {
+    scale: null,
+    fileId: null,
+    period: null,
+    exactPeriod: false,
+    topN: 20,
+    minCount: 1,
+    comp: { year: null, month: null, week: null, day: null, hour: null, minute: null },
+    lazy: { token: 0, observer: null },
+  },
+  cv: {
+    fileId: null,
+    scale: null,
+    period: null,
+    fontSize: 12,
+    wheelAt: { period: 0, font: 0 },
+    lazy: { token: 0, observer: null },
+  },
+};
+
+function selectedSessions() {
+  return state.sessions.filter(s => state.selected.has(s.id));
+}
+
+function keywordSessions() {
+  const sessions = selectedSessions();
+  if (!state.kw.fileId) return sessions;
+  const focused = sessions.filter(s => s.id === state.kw.fileId);
+  return focused.length ? focused : sessions;
+}
+
+function activeScalesList() {
+  return SCALES.filter(s => state.scales.has(s));
+}
+
+function setActiveScale(scale) {
+  state.scales.clear();
+  if (scale) state.scales.add(scale);
+  document.querySelectorAll('input[name=scale]').forEach(cb => {
+    cb.checked = cb.value === scale;
+  });
+}
+
+function getFinestScale(scales = activeScalesList()) {
+  let finest = null, finestOrder = -1;
+  for (const s of scales) {
+    if (SCALE_ORDER[s] > finestOrder) {
+      finest = s;
+      finestOrder = SCALE_ORDER[s];
+    }
+  }
+  return finest;
+}
+
+function clamp(n, min, max) {
+  return Math.min(max, Math.max(min, n));
+}
+
+function resetKeywordLazyRender() {
+  state.kw.lazy.token++;
+  if (state.kw.lazy.observer) {
+    state.kw.lazy.observer.disconnect();
+    state.kw.lazy.observer = null;
+  }
+}
+
+function resetContentLazyRender() {
+  state.cv.lazy.token++;
+  if (state.cv.lazy.observer) {
+    state.cv.lazy.observer.disconnect();
+    state.cv.lazy.observer = null;
+  }
+}
+
+function getActiveKwScale() {
+  if (state.kw.scale) return state.kw.scale;
+  return getFinestScale();
+}
+
+function parsePeriodKey(key, scale) {
+  const c = { year: null, month: null, week: null, day: null, hour: null, minute: null };
+  if (!key) return c;
+  switch (scale) {
+    case 'year':   c.year = key; break;
+    case 'month':  { const p = key.split('-'); c.year = p[0]; c.month = p[1]; break; }
+    case 'week':   { c.year = key.split('-')[0]; c.week = key; break; }
+    case 'day':    { const p = key.split('-'); c.year = p[0]; c.month = p[1]; c.day = p[2]; break; }
+    case 'hour':   {
+      const [date, hPart] = key.split(' ');
+      const [y, mo, d] = date.split('-');
+      c.year = y; c.month = mo; c.day = d; c.hour = hPart.replace('时', '');
+      break;
+    }
+    case 'minute': {
+      const [date2, tPart] = key.split(' ');
+      const [y, mo, d] = date2.split('-');
+      const [h, mn] = tPart.split(':');
+      c.year = y; c.month = mo; c.day = d; c.hour = h; c.minute = mn;
+      break;
+    }
+  }
+  return c;
+}
+
+// ═══════════════════════════════════════════════════════
+//  DOM Helpers
+// ═══════════════════════════════════════════════════════
+const $ = id => document.getElementById(id);
+
+function setSelectOptions(sel, options, currentVal) {
+  const prev = currentVal ?? sel.value;
+  sel.innerHTML = '';
+  for (const { value, label } of options) {
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.textContent = label;
+    sel.appendChild(opt);
+  }
+  if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+  else if (sel.options.length) sel.value = sel.options[0].value;
+}
+
+function showToast(msg, type = 'success') {
+  const div = document.createElement('div');
+  div.className = `toast ${type}`;
+  div.textContent = msg;
+  $('toast-container').appendChild(div);
+  setTimeout(() => div.remove(), 3000);
+}
+
+function showLoading(text = '正在加载…') {
+  $('loading-text').textContent = text;
+  $('loading-overlay').hidden = false;
+}
+function hideLoading() {
+  $('loading-overlay').hidden = true;
+}
+
+function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    return navigator.clipboard.writeText(text);
+  }
+
+  return new Promise((resolve, reject) => {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy') ? resolve() : reject(new Error('复制失败'));
+    } catch (err) {
+      reject(err);
+    } finally {
+      ta.remove();
+    }
+  });
+}
+
+function scrollPaneToTop(tab) {
+  const paneBodyMap = {
+    wordcount: 'wc-body',
+    keywords: 'kw-body',
+    content: 'cv-body',
+  };
+  const paneBody = $(paneBodyMap[tab]);
+  if (paneBody) paneBody.scrollTop = 0;
+  window.scrollTo(0, 0);
+}
+
+function activateTab(tab) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === `tab-${tab}`));
+  state.activeTab = tab;
+}
+
+// ═══════════════════════════════════════════════════════
+//  File List Rendering
+// ═══════════════════════════════════════════════════════
+function renderFileList() {
+  const list = $('file-list');
+  list.innerHTML = '';
+
+  for (const s of state.sessions) {
+    const isChecked = state.selected.has(s.id);
+    const item = document.createElement('div');
+    item.className = 'file-item';
+    item.dataset.id = s.id;
+
+    const meta = [s.nickname, s.wxid, s.remark].filter(Boolean).join(' / ') || '—';
+    const msgCount = s.messages.length.toLocaleString('zh-CN');
+    item.innerHTML = `
+      <input type="checkbox" ${isChecked ? 'checked' : ''}>
+      <div class="file-info">
+        <div class="file-name" title="${escHtml(s.filename)}">${escHtml(s.filename)}</div>
+        <div class="file-meta" title="${escHtml(meta)}">${escHtml(meta)} · ${msgCount} 条</div>
+      </div>
+      <span class="file-status ok">已加载</span>
+    `;
+    item.querySelector('input').addEventListener('change', e => {
+      e.stopPropagation();
+      toggleFileSelection(s.id, e.target.checked);
+    });
+    item.addEventListener('click', e => {
+      if (e.target.tagName === 'INPUT') return;
+      const cb = item.querySelector('input');
+      cb.checked = !cb.checked;
+      toggleFileSelection(s.id, cb.checked);
+    });
+    list.appendChild(item);
+  }
+
+  // Update "select all" checkbox
+  const allCb = $('all-files-cb');
+  const n = state.sessions.length;
+  allCb.checked = n > 0 && state.selected.size === n;
+  allCb.indeterminate = state.selected.size > 0 && state.selected.size < n;
+
+  $('file-count-badge').textContent = `${n} 个文件`;
+
+  // Show/hide panels
+  const hasSessions = n > 0;
+  $('dropzone').hidden = hasSessions;
+  $('file-panel').hidden = !hasSessions;
+}
+
+function toggleFileSelection(id, checked) {
+  if (checked) state.selected.add(id);
+  else         state.selected.delete(id);
+
+  // Sync header checkbox
+  const allCb = $('all-files-cb');
+  const n = state.sessions.length;
+  allCb.checked = n > 0 && state.selected.size === n;
+  allCb.indeterminate = state.selected.size > 0 && state.selected.size < n;
+
+  updateAllSelectors();
+  renderAnalysis();
+}
+
+function escHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// ═══════════════════════════════════════════════════════
+//  Selectors Update
+// ═══════════════════════════════════════════════════════
+function updateAllSelectors() {
+  const files = selectedSessions();
+  const fileOpts = files.map(s => ({
+    value: s.id,
+    label: s.nickname ? `${s.nickname} (${s.filename})` : s.filename,
+  }));
+  const contentFileOpts = files.map(s => ({
+    value: s.id,
+    label: getContentFileLabel(s),
+  }));
+
+  // Message count file
+  if (!fileOpts.length) {
+    $('wc-file').innerHTML = '<option value="">无</option>';
+    state.wc.fileId = null;
+  } else {
+    setSelectOptions($('wc-file'), [{ value: 'all', label: '全选' }, ...fileOpts], state.wc.fileId || 'all');
+    state.wc.fileId = $('wc-file').value || 'all';
+  }
+
+  // Keywords: composite dropdowns + period
+  updateKwCompositeDropdowns();
+
+  // Content file
+  if (!contentFileOpts.length) {
+    $('cv-file').innerHTML = '<option value="">无</option>';
+    state.cv.fileId = null;
+  }
+  else {
+    setSelectOptions($('cv-file'), contentFileOpts, state.cv.fileId);
+    state.cv.fileId = $('cv-file').value || null;
+  }
+  updateCvPeriods();
+}
+
+function updateKwPeriods() {
+  const scale = getActiveKwScale();
+  const sessions = keywordSessions();
+  if (!scale || !sessions.length) {
+    $('kw-period').innerHTML = '<option value="">—</option>';
+    state.kw.period = null;
+    return;
+  }
+  const keySet = new Set();
+  sessions.forEach(s => getGroupedMessages(s, scale).forEach((_, k) => keySet.add(k)));
+  const keys = [...keySet].sort();
+  const opts = keys.map(k => ({ value: k, label: k }));
+  setSelectOptions($('kw-period'), opts, state.kw.period);
+  state.kw.period = $('kw-period').value || null;
+}
+
+function updateKwCompositeDropdowns(skipPeriodSync = false) {
+  const scale = getActiveKwScale();
+  const sessions = keywordSessions();
+  const order = scale != null ? SCALE_ORDER[scale] : -1;
+
+  $('kw-year-lbl').hidden   = order < 0;
+  $('kw-month-lbl').hidden  = order < SCALE_ORDER['month'];
+  $('kw-week-lbl').hidden   = scale !== 'week';
+  $('kw-day-lbl').hidden    = order < SCALE_ORDER['day'] || scale === 'week';
+  $('kw-hour-lbl').hidden   = order < SCALE_ORDER['hour'];
+  $('kw-minute-lbl').hidden = scale !== 'minute';
+
+  updateKwPeriods();
+
+  if (order < 0 || !sessions.length) return;
+
+  const allMsgs = sessions.flatMap(s => s.messages);
+
+  // Year
+  const years = [...new Set(
+    allMsgs.map(m => m.time?.getFullYear()).filter(y => y != null)
+  )].sort((a, b) => a - b);
+  setSelectOptions($('kw-year'), years.map(y => ({ value: String(y), label: String(y) })), state.kw.comp.year);
+  state.kw.comp.year = $('kw-year').value || null;
+
+  const selYear = state.kw.comp.year ? parseInt(state.kw.comp.year) : null;
+  const yearMsgs = selYear != null ? allMsgs.filter(m => m.time?.getFullYear() === selYear) : allMsgs;
+
+  // Month
+  if (order >= SCALE_ORDER['month']) {
+    const months = [...new Set(
+      yearMsgs.map(m => m.time ? pad2(m.time.getMonth() + 1) : null).filter(Boolean)
+    )].sort();
+    setSelectOptions($('kw-month'), months.map(m => ({ value: m, label: m + '月' })), state.kw.comp.month);
+    state.kw.comp.month = $('kw-month').value || null;
+  }
+
+  const selMonth = state.kw.comp.month;
+  const monthMsgs = (order >= SCALE_ORDER['month'] && selMonth)
+    ? yearMsgs.filter(m => m.time && pad2(m.time.getMonth() + 1) === selMonth)
+    : yearMsgs;
+
+  // Week (only for week scale)
+  if (scale === 'week') {
+    const weeks = [...new Set(
+      monthMsgs.map(m => getTimeKey(m.time, 'week')).filter(Boolean)
+    )].sort();
+    setSelectOptions($('kw-week'), weeks.map(w => ({ value: w, label: w })), state.kw.comp.week);
+    state.kw.comp.week = $('kw-week').value || null;
+  }
+
+  // Day
+  if (order >= SCALE_ORDER['day'] && scale !== 'week') {
+    const days = [...new Set(
+      monthMsgs.map(m => m.time ? pad2(m.time.getDate()) : null).filter(Boolean)
+    )].sort();
+    setSelectOptions($('kw-day'), days.map(d => ({ value: d, label: d + '日' })), state.kw.comp.day);
+    state.kw.comp.day = $('kw-day').value || null;
+  }
+
+  const selDay = state.kw.comp.day;
+  const dayMsgs = (order >= SCALE_ORDER['day'] && selDay && scale !== 'week')
+    ? monthMsgs.filter(m => m.time && pad2(m.time.getDate()) === selDay)
+    : monthMsgs;
+
+  // Hour
+  if (order >= SCALE_ORDER['hour']) {
+    const hours = [...new Set(
+      dayMsgs.map(m => m.time ? pad2(m.time.getHours()) : null).filter(Boolean)
+    )].sort();
+    setSelectOptions($('kw-hour'), hours.map(h => ({ value: h, label: h + '时' })), state.kw.comp.hour);
+    state.kw.comp.hour = $('kw-hour').value || null;
+  }
+
+  const selHour = state.kw.comp.hour;
+  const hourMsgs = (order >= SCALE_ORDER['hour'] && selHour)
+    ? dayMsgs.filter(m => m.time && pad2(m.time.getHours()) === selHour)
+    : dayMsgs;
+
+  // Minute
+  if (scale === 'minute') {
+    const minutes = [...new Set(
+      hourMsgs.map(m => m.time ? pad2(m.time.getMinutes()) : null).filter(Boolean)
+    )].sort();
+    setSelectOptions($('kw-minute'), minutes.map(m => ({ value: m, label: m + '分' })), state.kw.comp.minute);
+    state.kw.comp.minute = $('kw-minute').value || null;
+  }
+
+  if (!skipPeriodSync) syncKwPeriodFromComposite(scale);
+}
+
+function syncKwPeriodFromComposite(scale) {
+  const { year, month, week, day, hour, minute } = state.kw.comp;
+  let target = null;
+  switch (scale) {
+    case 'year':   target = year; break;
+    case 'month':  target = (year && month)  ? `${year}-${month}` : null; break;
+    case 'week':   target = week || null; break;
+    case 'day':    target = (year && month && day)  ? `${year}-${month}-${day}` : null; break;
+    case 'hour':   target = (year && month && day && hour)  ? `${year}-${month}-${day} ${hour}时` : null; break;
+    case 'minute': target = (year && month && day && hour && minute) ? `${year}-${month}-${day} ${hour}:${minute}` : null; break;
+  }
+  if (target && [...$('kw-period').options].some(o => o.value === target)) {
+    $('kw-period').value = target;
+    state.kw.period = target;
+  }
+}
+
+function updateCvPeriods() {
+  const { fileId } = state.cv;
+  const session = state.sessions.find(s => s.id === fileId);
+  const scale = state.cv.scale || getFinestScale(activeScalesList());
+
+  if (!session || !scale) {
+    $('cv-period').innerHTML = '<option value="">—</option>';
+    state.cv.period = null;
+    return;
+  }
+
+  state.cv.scale = scale;
+  const keys = [...getGroupedMessages(session, scale).keys()].sort();
+  const opts = keys.map(k => ({ value: k, label: k }));
+  setSelectOptions($('cv-period'), opts, state.cv.period);
+  state.cv.period = $('cv-period').value || null;
+}
+
+// ═══════════════════════════════════════════════════════
+//  Analysis Rendering
+// ═══════════════════════════════════════════════════════
+function getCvPeriodKeys(fileId = state.cv.fileId, scale = state.cv.scale || getFinestScale(activeScalesList())) {
+  const session = state.sessions.find(s => s.id === fileId);
+  if (!session || !scale) return [];
+  return [...getGroupedMessages(session, scale).keys()].sort();
+}
+
+function applyContentFontSize(target = $('cv-body')) {
+  if (!target) return;
+  const base = clamp(Number(state.cv.fontSize) || 12, 10, 22);
+  target.style.setProperty('--cv-font-size', `${base}px`);
+  target.style.setProperty('--cv-time-font-size', `${Math.max(10, base - 1)}px`);
+}
+
+function navigateContentPeriodBy(step) {
+  const keys = getCvPeriodKeys();
+  if (!keys.length || !state.cv.period) return;
+  const currentIndex = keys.indexOf(state.cv.period);
+  if (currentIndex < 0) return;
+  const nextIndex = clamp(currentIndex + step, 0, keys.length - 1);
+  if (nextIndex === currentIndex) return;
+  state.cv.period = keys[nextIndex];
+  $('cv-period').value = state.cv.period;
+  renderContent();
+  scrollPaneToTop('content');
+}
+
+function adjustContentFontSize(step) {
+  const next = clamp((state.cv.fontSize || 12) + step, 10, 22);
+  if (next === state.cv.fontSize) return;
+  state.cv.fontSize = next;
+  applyContentFontSize();
+  showToast(`正文字号：${next}px`, 'info');
+}
+
+function setupContentWheelZones(body) {
+  const periodZone = body.querySelector('[data-wheel-zone="period"]');
+  const fontZone = body.querySelector('[data-wheel-zone="font"]');
+  if (!periodZone || !fontZone) return;
+
+  const bindWheel = (node, key, handler) => {
+    node.addEventListener('wheel', e => {
+      e.preventDefault();
+      const now = Date.now();
+      if (now - state.cv.wheelAt[key] < 180) return;
+      state.cv.wheelAt[key] = now;
+      handler(e.deltaY > 0 ? 1 : -1);
+    }, { passive: false });
+  };
+
+  bindWheel(periodZone, 'period', delta => navigateContentPeriodBy(delta));
+  bindWheel(fontZone, 'font', delta => adjustContentFontSize(delta < 0 ? 1 : -1));
+}
+
+function renderAnalysis() {
+  switch (state.activeTab) {
+    case 'wordcount': renderWordCount(); break;
+    case 'keywords':  renderKeywords();  break;
+    case 'content':   renderContent();   break;
+  }
+}
+
+// ─── Message Count ────────────────────────────────────
+function renderWordCount() {
+  const body    = $('wc-body');
+  const sessions = selectedSessions();
+  const scales = activeScalesList();
+  const baseScale = getFinestScale(scales);
+  const fileId = state.wc.fileId || 'all';
+
+  if (!sessions.length || !baseScale) {
+    body.innerHTML = '<div class="empty-hint">请先导入并选择文件，且至少选择一个时间尺度</div>';
+    return;
+  }
+
+  const selectedFile = fileId === 'all' ? null : sessions.find(s => s.id === fileId);
+  if (fileId !== 'all' && !selectedFile) {
+    body.innerHTML = '<div class="empty-hint">请重新选择聊天记录文件</div>';
+    return;
+  }
+
+  const rows = [];
+  const columns = [];
+
+  if (selectedFile) {
+    const baseGroups = getGroupedMessages(selectedFile, baseScale);
+    const keys = [...baseGroups.keys()].sort();
+    const max = getMaxMessageCount(selectedFile, baseScale);
+    let html = `<div class="mc-summary">缁熻鍙ｅ緞锛氭秷鎭潯鏁?路 ${SCALE_LABELS[baseScale]}灏哄害 路 ${escHtml(selectedFile.nickname || selectedFile.filename)} 鍗曠嫭褰掍竴鍖?/div>`;
+    html += '<div class="mc-single-heatmap">';
+    for (const key of keys) {
+      const count = baseGroups.get(key)?.length || 0;
+      const alpha = count && max ? Math.min(0.9, 0.12 + (count / max) * 0.78) : 0;
+      const hotClass = alpha > 0.55 ? ' is-hot' : '';
+      html += `<button type="button" class="mc-period-cell${hotClass}" style="--heat-alpha:${alpha.toFixed(3)}" data-fileid="${escHtml(selectedFile.id)}" data-scale="${escHtml(baseScale)}" data-period="${escHtml(key)}" title="${escHtml(SCALE_LABELS[baseScale])} 路 ${escHtml(key)} 路 ${fmtNum(count)} 鏉?><span class="mc-period-label">${escHtml(key)}</span><span class="mc-period-count">${count ? fmtNum(count) : '鈥?'}</span></button>`;
+    }
+    html += '</div>';
+    body.innerHTML = html;
+
+    body.querySelector('.mc-single-heatmap').addEventListener('click', e => {
+      const cell = e.target.closest('.mc-period-cell');
+      if (!cell || !cell.dataset.period) return;
+      navigateToKeywords(cell.dataset.fileid, cell.dataset.scale, cell.dataset.period);
+    });
+    return;
+  } else {
+    const periodSet = new Set();
+    for (const session of sessions) {
+      getGroupedMessages(session, baseScale).forEach((_, k) => periodSet.add(k));
+      columns.push({
+        id: session.id,
+        label: session.nickname || session.filename,
+        scale: baseScale,
+        session,
+        max: getMaxMessageCount(session, baseScale),
+      });
+    }
+    [...periodSet].sort().forEach(key => rows.push({ label: key, key, startDate: getPeriodStartDate(key, baseScale) }));
+  }
+
+  if (!rows.length || !columns.length) {
+    body.innerHTML = '<div class="empty-hint">所选文件在该尺度下无有效时间数据</div>';
+    return;
+  }
+
+  const gridColumns = `minmax(132px, 180px) repeat(${columns.length}, minmax(96px, 1fr))`;
+  let html = `<div class="mc-summary">统计口径：消息条数 · ${selectedFile ? '单文件多尺度' : `${SCALE_LABELS[baseScale]}尺度跨文件`} · 每个聊天记录文件单独归一化</div>`;
+  html += `<div class="mc-heatmap" style="grid-template-columns:${gridColumns}">`;
+  html += '<div class="mc-head mc-time-head">时间</div>';
+  for (const col of columns) {
+    html += `<div class="mc-head" title="${escHtml(col.session.filename)}">${escHtml(col.label)}</div>`;
+  }
+
+  for (const row of rows) {
+    html += `<div class="mc-time">${escHtml(row.label)}</div>`;
+    for (const col of columns) {
+      const period = selectedFile && col.scale !== baseScale && row.startDate
+        ? getTimeKey(row.startDate, col.scale)
+        : row.key;
+      const groups = getGroupedMessages(col.session, col.scale);
+      const count = period ? (groups.get(period)?.length || 0) : 0;
+      const alpha = count && col.max ? Math.min(0.9, 0.12 + (count / col.max) * 0.78) : 0;
+      const hotClass = alpha > 0.55 ? ' is-hot' : '';
+      html += `<button type="button" class="mc-cell${hotClass}" style="--heat-alpha:${alpha.toFixed(3)}" data-fileid="${escHtml(col.session.id)}" data-scale="${escHtml(col.scale)}" data-period="${escHtml(period || '')}" title="${escHtml(col.label)} · ${escHtml(period || row.label)} · ${fmtNum(count)} 条">${count ? fmtNum(count) : '—'}</button>`;
+    }
+  }
+
+  html += '</div>';
+  body.innerHTML = html;
+
+  body.querySelector('.mc-heatmap').addEventListener('click', e => {
+    const cell = e.target.closest('.mc-cell');
+    if (!cell || !cell.dataset.period) return;
+    navigateToKeywords(cell.dataset.fileid, cell.dataset.scale, cell.dataset.period);
+  });
+}
+
+// ─── Keywords ─────────────────────────────────────────
+function buildKeywordCard(entry, topN, minCount) {
+  const { period, session, msgs, scale } = entry;
+  const kws = getCachedKeywords(session, scale, period, msgs, topN, minCount);
+  const label = escHtml(session.nickname || session.filename);
+
+  let html = `<div class="kw-card kw-card-clickable" data-period="${escHtml(period)}" data-fileid="${escHtml(session.id)}" data-scale="${escHtml(scale)}">`;
+  html += `<div class="kw-card-header"><span title="${escHtml(session.nickname ? session.nickname + ' · ' + session.filename : session.filename)}">${label} <small>(${msgs.length} 条)</small></span><span class="kw-card-time">${escHtml(period)}</span></div>`;
+  html += '<div class="kw-list">';
+  if (!kws.length) {
+    html += '<span class="kw-empty">无关键词数据（可能无文本消息）</span>';
+  } else {
+    for (const { word, count } of kws) {
+      html += `<span class="kw-chip">${escHtml(word)}<span class="kw-cnt">${count}</span></span>`;
+    }
+  }
+  html += '</div></div>';
+  return html;
+}
+
+function appendKeywordBatch(grid, entries, start, topN, minCount) {
+  const end = Math.min(start + KW_LAZY_BATCH_SIZE, entries.length);
+  let html = '';
+  for (let i = start; i < end; i++) {
+    html += buildKeywordCard(entries[i], topN, minCount);
+  }
+  grid.insertAdjacentHTML('beforeend', html);
+  return end;
+}
+
+function flashFirstKeywordCard(grid) {
+  const firstCard = grid.querySelector('.kw-card');
+  if (!firstCard) return;
+  firstCard.classList.add('kw-card-first-hint');
+  firstCard.addEventListener('animationend', () => {
+    firstCard.classList.remove('kw-card-first-hint');
+  }, { once: true });
+}
+
+function scheduleIdleWork(fn) {
+  if ('requestIdleCallback' in window) {
+    window.requestIdleCallback(fn, { timeout: 300 });
+  } else {
+    setTimeout(fn, 0);
+  }
+}
+
+function setupKeywordLazyLoading(grid, sentinel, entries, nextIndex, topN, minCount, token) {
+  if (nextIndex >= entries.length) {
+    sentinel.hidden = true;
+    return;
+  }
+
+  const shouldKeepLoading = () => {
+    const rect = sentinel.getBoundingClientRect();
+    return rect.top <= window.innerHeight + 320;
+  };
+
+  let isLoading = false;
+  const loadMore = () => {
+    if (token !== state.kw.lazy.token || isLoading) return;
+    isLoading = true;
+    scheduleIdleWork(() => {
+      if (token !== state.kw.lazy.token) return;
+      nextIndex = appendKeywordBatch(grid, entries, nextIndex, topN, minCount);
+      sentinel.hidden = nextIndex >= entries.length;
+      isLoading = false;
+      if (!sentinel.hidden && shouldKeepLoading()) loadMore();
+    });
+  };
+
+  if ('IntersectionObserver' in window) {
+    state.kw.lazy.observer = new IntersectionObserver(items => {
+      if (items.some(item => item.isIntersecting)) loadMore();
+    }, { rootMargin: '320px' });
+    state.kw.lazy.observer.observe(sentinel);
+  } else {
+    sentinel.addEventListener('click', loadMore);
+  }
+}
+
+function renderKeywords() {
+  resetKeywordLazyRender();
+  const body     = $('kw-body');
+  const scale    = getActiveKwScale();
+  const period   = state.kw.period;
+  const topN     = state.kw.topN;
+  const minCount = state.kw.minCount;
+  const sessions = keywordSessions();
+  const token    = state.kw.lazy.token;
+
+  if (!scale || !sessions.length) {
+    body.innerHTML = '<div class="empty-hint">请先导入文件并选择时间尺度</div>';
+    return;
+  }
+
+  const periodSet = new Set();
+  const sessionGroups = sessions.map(session => {
+    const groups = getGroupedMessages(session, scale);
+    groups.forEach((_, k) => periodSet.add(k));
+    return { session, groups };
+  });
+  const allPeriods = [...periodSet].sort();
+
+  if (!allPeriods.length) {
+    body.innerHTML = '<div class="empty-hint">所选文件在该尺度下无有效时间数据</div>';
+    return;
+  }
+
+  const hasSelectedPeriod = period && allPeriods.includes(period);
+  const periodsToRender = allPeriods.slice(hasSelectedPeriod ? allPeriods.indexOf(period) : 0);
+
+  const entries = [];
+  for (const p of periodsToRender) {
+    for (const { session, groups } of sessionGroups) {
+      const msgs   = groups.get(p) || [];
+      if (!msgs.length) continue;
+      entries.push({ period: p, session, msgs, scale });
+    }
+  }
+
+  if (!entries.length) {
+    body.innerHTML = '<div class="empty-hint">所选时间段内无消息数据</div>';
+    return;
+  }
+
+  body.innerHTML = '<div class="kw-grid"></div><div class="kw-lazy-sentinel">继续加载...</div>';
+
+  const grid = body.querySelector('.kw-grid');
+  const sentinel = body.querySelector('.kw-lazy-sentinel');
+  let nextIndex = appendKeywordBatch(grid, entries, 0, topN, minCount);
+  flashFirstKeywordCard(grid);
+
+  grid.addEventListener('click', e => {
+    const card = e.target.closest('.kw-card-clickable');
+    if (card) {
+      navigateToContent(card.dataset.fileid, card.dataset.scale, card.dataset.period);
+    }
+  });
+
+  setupKeywordLazyLoading(grid, sentinel, entries, nextIndex, topN, minCount, token);
+}
+
+function navigateToKeywords(fileId, scale, period) {
+  state.kw.fileId = fileId || null;
+  state.kw.scale  = scale;
+  state.kw.period = period;
+  state.kw.exactPeriod = false;
+  Object.assign(state.kw.comp, parsePeriodKey(period, scale));
+
+  activateTab('keywords');
+  updateKwCompositeDropdowns(true);
+  renderKeywords();
+  scrollPaneToTop('keywords');
+}
+
+function navigateToContent(fileId, scale, period) {
+  state.cv.fileId  = fileId;
+  state.cv.scale   = scale;
+  state.cv.period  = period;
+
+  const cvFile = $('cv-file');
+  if ([...cvFile.options].some(o => o.value === fileId)) cvFile.value = fileId;
+  updateCvPeriods();
+  const cvPeriod = $('cv-period');
+  if ([...cvPeriod.options].some(o => o.value === period)) cvPeriod.value = period;
+  state.cv.period = $('cv-period').value || period;
+
+  activateTab('content');
+  renderContent();
+  scrollPaneToTop('content');
+}
+
+// ─── Content ──────────────────────────────────────────
+function buildMessageRow(m) {
+  const timeStr = m.time ? `${pad2(m.time.getHours())}:${pad2(m.time.getMinutes())}` : '';
+  const sender  = m.senderRemark || m.senderNickname || m.senderWxid || '?';
+  const display = getMsgDisplay(m);
+  const isText  = isTextMsg(m.msgType);
+  return `<div class="msg-row">
+    <span class="msg-time">${escHtml(timeStr)}</span>
+    <span class="msg-sender" title="${escHtml(sender)}">${escHtml(sender)}</span>
+    <span class="msg-content${isText ? '' : ' non-text'}">${escHtml(display)}</span>
+    <span class="msg-time msg-time-ghost" aria-hidden="true">${escHtml(timeStr || '00:00')}</span>
+  </div>`;
+}
+
+function appendContentBatch(container, msgs, start) {
+  const end = Math.min(start + CONTENT_LAZY_BATCH_SIZE, msgs.length);
+  let html = '';
+  let currentDay = null;
+  for (let i = start; i < end; i++) {
+    const m = msgs[i];
+    const day = m.time ? getTimeKey(m.time, 'day') : '未知日期';
+    if (day !== currentDay) {
+      if (currentDay !== null) html += '</div>';
+      html += `<div class="msg-group"><div class="msg-group-date">${escHtml(day)}</div>`;
+      currentDay = day;
+    }
+    html += buildMessageRow(m);
+  }
+  if (currentDay !== null) html += '</div>';
+  container.insertAdjacentHTML('beforeend', html);
+  return end;
+}
+
+function setupContentLazyLoading(container, sentinel, msgs, nextIndex, token) {
+  if (nextIndex >= msgs.length) {
+    sentinel.hidden = true;
+    return;
+  }
+
+  const shouldKeepLoading = () => {
+    const rect = sentinel.getBoundingClientRect();
+    return rect.top <= window.innerHeight + 320;
+  };
+
+  let isLoading = false;
+  const loadMore = () => {
+    if (token !== state.cv.lazy.token || isLoading) return;
+    isLoading = true;
+    scheduleIdleWork(() => {
+      if (token !== state.cv.lazy.token) return;
+      nextIndex = appendContentBatch(container, msgs, nextIndex);
+      sentinel.hidden = nextIndex >= msgs.length;
+      isLoading = false;
+      if (!sentinel.hidden && shouldKeepLoading()) loadMore();
+    });
+  };
+
+  if ('IntersectionObserver' in window) {
+    state.cv.lazy.observer = new IntersectionObserver(items => {
+      if (items.some(item => item.isIntersecting)) loadMore();
+    }, { rootMargin: '320px' });
+    state.cv.lazy.observer.observe(sentinel);
+  } else {
+    sentinel.addEventListener('click', loadMore);
+  }
+}
+
+function renderContent() {
+  resetContentLazyRender();
+  const body    = $('cv-body');
+  const stats   = $('cv-stats');
+  const fileId = state.cv.fileId;
+  const scale = state.cv.scale || getFinestScale(activeScalesList());
+  const period = state.cv.period;
+  const session = selectedSessions().find(s => s.id === fileId);
+  const token   = state.cv.lazy.token;
+
+  if (scale) state.cv.scale = scale;
+
+  if (!session || !scale || !period) {
+    body.innerHTML  = '<div class="empty-hint">请先选择文件和时间段</div>';
+    stats.innerHTML = '';
+    applyContentFontSize(body);
+    return;
+  }
+
+  const msgs = getSortedMessages(session, scale, period);
+
+  if (!msgs.length) {
+    body.innerHTML  = '<div class="empty-hint">该时间段内无消息</div>';
+    stats.innerHTML = '';
+    applyContentFontSize(body);
+    return;
+  }
+
+  const totalChars = getCachedCharTotal(session, scale, period, msgs);
+  stats.innerHTML = `消息数：<span>${fmtNum(msgs.length)}</span> 条&ensp;|&ensp;字符数：<span>${fmtNum(totalChars)}</span>`;
+
+  body.innerHTML = `
+    <div class="cv-wheel-zone cv-wheel-zone-period" data-wheel-zone="period" title="滚轮切换相邻时间"></div>
+    <div class="cv-wheel-zone cv-wheel-zone-font" data-wheel-zone="font" title="滚轮调整字号"></div>
+    <div class="msg-lazy-list-wrap">
+      <div class="msg-lazy-list"></div>
+      <div class="msg-lazy-sentinel">继续加载...</div>
+    </div>
+  `;
+  applyContentFontSize(body);
+  setupContentWheelZones(body);
+  const container = body.querySelector('.msg-lazy-list');
+  const sentinel = body.querySelector('.msg-lazy-sentinel');
+  const nextIndex = appendContentBatch(container, msgs, 0);
+  setupContentLazyLoading(container, sentinel, msgs, nextIndex, token);
+}
+
+// ─── Copy Content ─────────────────────────────────────
+function copyContent() {
+  const fileId = state.cv.fileId;
+  const scale = state.cv.scale || getFinestScale(activeScalesList());
+  const period = state.cv.period;
+  const session = selectedSessions().find(s => s.id === fileId);
+  if (!session || !scale || !period) {
+    showToast('请先选择文件和时间段', 'error');
+    return;
+  }
+
+  const msgs = getSortedMessages(session, scale, period);
+
+  const lines = msgs.map(m => {
+    const ts     = m.time ? formatDateTime(m.time) : '';
+    const sender = m.senderRemark || m.senderNickname || m.senderWxid || '?';
+    const disp   = getMsgDisplay(m);
+    return `[${ts}] ${sender}: ${disp}`;
+  });
+
+  const text = lines.join('\n');
+  copyTextToClipboard(text).then(
+    () => showToast(`已复制 ${fmtNum(lines.length)} 条消息`, 'success'),
+    () => showToast('复制失败，请检查浏览器剪贴板权限', 'error')
+  );
+}
+
+// ═══════════════════════════════════════════════════════
+//  File Import
+// ═══════════════════════════════════════════════════════
+async function handleFiles(files) {
+  const newFiles = [...files].filter(f => /\.(xlsx|xls|txt)$/i.test(f.name));
+  if (!newFiles.length) { showToast('请选择 .xlsx / .xls / .txt 文件', 'error'); return; }
+
+  showLoading(`正在加载 ${newFiles.length} 个文件…`);
+  let loaded = 0;
+
+  try {
+    for (let i = 0; i < newFiles.length; i++) {
+      const file = newFiles[i];
+      // Avoid duplicates
+      if (state.sessions.find(s => s.id === file.name)) continue;
+      try {
+        showLoading(`正在解析 ${i + 1}/${newFiles.length}：${file.name}`);
+        const session = await loadSessionFile(file);
+        state.sessions.push(session);
+        state.selected.add(session.id);
+        loaded++;
+      } catch (err) {
+        showToast(`${file.name} 加载失败: ${err.message}`, 'error');
+      }
+    }
+  } finally {
+    hideLoading();
+  }
+
+  if (loaded) {
+    renderFileList();
+    updateAllSelectors();
+    renderAnalysis();
+    showToast(`已加载 ${loaded} 个文件`);
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+//  Init
+// ═══════════════════════════════════════════════════════
+function init() {
+  hideLoading();
+
+  const kwMinCount = $('kw-min-count');
+  for (let i = 1; i <= 100; i++) {
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = String(i);
+    kwMinCount.appendChild(opt);
+  }
+  kwMinCount.value = String(state.kw.minCount);
+
+  // ── Theme toggle ──────────────────────────────────
+  const themeBtn  = $('theme-toggle');
+  const moonIcon  = themeBtn.querySelector('.icon-moon');
+  const sunIcon   = themeBtn.querySelector('.icon-sun');
+  const saved     = localStorage.getItem('theme') || 'light';
+  document.documentElement.dataset.theme = saved;
+  if (saved === 'dark') { moonIcon.style.display = 'none'; sunIcon.style.display = ''; }
+
+  themeBtn.addEventListener('click', () => {
+    const isDark = document.documentElement.dataset.theme === 'dark';
+    document.documentElement.dataset.theme = isDark ? 'light' : 'dark';
+    localStorage.setItem('theme', isDark ? 'light' : 'dark');
+    moonIcon.style.display = isDark ? '' : 'none';
+    sunIcon.style.display  = isDark ? 'none' : '';
+  });
+
+  // ── Scale checkboxes ──────────────────────────────
+  document.querySelectorAll('input[name=scale]').forEach(cb => {
+    cb.addEventListener('change', () => {
+      setActiveScale(cb.value);
+      state.kw.scale = null;
+      updateAllSelectors();
+      renderAnalysis();
+    });
+  });
+
+  // ── Tab switching ─────────────────────────────────
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab;
+      activateTab(tab);
+      renderAnalysis();
+      scrollPaneToTop(tab);
+    });
+  });
+
+  // ── File import (drop zone) ───────────────────────
+  const dz = $('dropzone');
+  dz.addEventListener('dragover',  e => { e.preventDefault(); dz.classList.add('drag-over'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
+  dz.addEventListener('drop', e => {
+    e.preventDefault(); e.stopPropagation();
+    dz.classList.remove('drag-over');
+    handleFiles(e.dataTransfer.files);
+  });
+  $('browse-btn').addEventListener('click', () => $('file-input').click());
+  $('file-input').addEventListener('change', e => { handleFiles(e.target.files); e.target.value = ''; });
+
+  // Whole-page drop target (when file panel is shown)
+  document.addEventListener('dragover', e => e.preventDefault());
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+  });
+
+  // ── Add more files ────────────────────────────────
+  $('add-more-btn').addEventListener('click', () => $('file-input-more').click());
+  $('file-input-more').addEventListener('change', e => { handleFiles(e.target.files); e.target.value = ''; });
+
+  // ── Select all / clear all ────────────────────────
+  $('all-files-cb').addEventListener('change', e => {
+    if (e.target.checked) state.sessions.forEach(s => state.selected.add(s.id));
+    else                  state.selected.clear();
+    renderFileList();
+    updateAllSelectors();
+    renderAnalysis();
+  });
+  $('clear-all-btn').addEventListener('click', () => {
+    if (!state.sessions.length) return;
+    if (!confirm('确认清除全部文件？')) return;
+    state.sessions.length = 0;
+    state.selected.clear();
+    renderFileList();
+    updateAllSelectors();
+    renderAnalysis();
+  });
+
+  // ── Message count file ────────────────────────────
+  $('wc-file').addEventListener('change', () => {
+    state.wc.fileId = $('wc-file').value;
+    renderWordCount();
+  });
+
+  // ── Keyword controls ──────────────────────────────
+  $('kw-period').addEventListener('change', () => {
+    state.kw.period = $('kw-period').value;
+    state.kw.exactPeriod = false;
+    const parsed = parsePeriodKey(state.kw.period, getActiveKwScale());
+    Object.assign(state.kw.comp, parsed);
+    updateKwCompositeDropdowns(true);
+    renderKeywords();
+  });
+  $('kw-topn').addEventListener('change', () => {
+    state.kw.topN = parseInt($('kw-topn').value, 10);
+    renderKeywords();
+  });
+  $('kw-min-count').addEventListener('change', () => {
+    state.kw.minCount = parseInt($('kw-min-count').value, 10) || 1;
+    renderKeywords();
+  });
+
+  // Composite dropdown cascade
+  $('kw-year').addEventListener('change', () => {
+    state.kw.comp.year = $('kw-year').value;
+    state.kw.exactPeriod = false;
+    Object.assign(state.kw.comp, { month: null, week: null, day: null, hour: null, minute: null });
+    updateKwCompositeDropdowns();
+    renderKeywords();
+  });
+  $('kw-month').addEventListener('change', () => {
+    state.kw.comp.month = $('kw-month').value;
+    state.kw.exactPeriod = false;
+    Object.assign(state.kw.comp, { week: null, day: null, hour: null, minute: null });
+    updateKwCompositeDropdowns();
+    renderKeywords();
+  });
+  $('kw-week').addEventListener('change', () => {
+    state.kw.comp.week = $('kw-week').value;
+    state.kw.exactPeriod = false;
+    updateKwCompositeDropdowns();
+    renderKeywords();
+  });
+  $('kw-day').addEventListener('change', () => {
+    state.kw.comp.day = $('kw-day').value;
+    state.kw.exactPeriod = false;
+    Object.assign(state.kw.comp, { hour: null, minute: null });
+    updateKwCompositeDropdowns();
+    renderKeywords();
+  });
+  $('kw-hour').addEventListener('change', () => {
+    state.kw.comp.hour = $('kw-hour').value;
+    state.kw.exactPeriod = false;
+    state.kw.comp.minute = null;
+    updateKwCompositeDropdowns();
+    renderKeywords();
+  });
+  $('kw-minute').addEventListener('change', () => {
+    state.kw.comp.minute = $('kw-minute').value;
+    state.kw.exactPeriod = false;
+    updateKwCompositeDropdowns();
+    renderKeywords();
+  });
+
+  // ── Content controls ──────────────────────────────
+  $('cv-file').addEventListener('change', () => {
+    state.cv.fileId = $('cv-file').value;
+    state.cv.scale = null;
+    updateCvPeriods();
+    renderContent();
+  });
+  $('cv-period').addEventListener('change', () => {
+    state.cv.period = $('cv-period').value;
+    renderContent();
+  });
+  $('cv-copy-btn').addEventListener('click', copyContent);
+}
+
+document.addEventListener('DOMContentLoaded', init);

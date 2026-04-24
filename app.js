@@ -932,15 +932,24 @@ function adjustContentFontSize(step) {
   if (next === state.cv.fontSize) return;
   state.cv.fontSize = next;
   applyContentFontSize();
-  showToast(`正文字号：${next}px`, 'info');
 }
 
-function setupContentWheelZones(body) {
-  const periodZone = body.querySelector('[data-wheel-zone="period"]');
-  const fontZone = body.querySelector('[data-wheel-zone="font"]');
+function syncContentWheelOverlay() {
+  const tab = $('tab-content');
+  const body = $('cv-body');
+  const overlay = tab?.querySelector('.cv-wheel-overlay');
+  if (!tab || !body || !overlay) return;
+  overlay.style.setProperty('--cv-overlay-top', `${body.offsetTop}px`);
+}
+
+function setupContentWheelZones(root = $('tab-content')) {
+  const periodZone = root?.querySelector('[data-wheel-zone="period"]');
+  const fontZone = root?.querySelector('[data-wheel-zone="font"]');
   if (!periodZone || !fontZone) return;
 
   const bindWheel = (node, key, handler) => {
+    if (node.dataset.wheelBound === '1') return;
+    node.dataset.wheelBound = '1';
     node.addEventListener('wheel', e => {
       e.preventDefault();
       const now = Date.now();
@@ -951,7 +960,7 @@ function setupContentWheelZones(body) {
   };
 
   bindWheel(periodZone, 'period', delta => navigateContentPeriodBy(delta));
-  bindWheel(fontZone, 'font', delta => adjustContentFontSize(delta < 0 ? 1 : -1));
+  bindWheel(fontZone, 'font', delta => adjustContentFontSize(delta < 0 ? 2 : -2));
 }
 
 function renderAnalysis() {
@@ -988,13 +997,13 @@ function renderWordCount() {
     const baseGroups = getGroupedMessages(selectedFile, baseScale);
     const keys = [...baseGroups.keys()].sort();
     const max = getMaxMessageCount(selectedFile, baseScale);
-    let html = `<div class="mc-summary">缁熻鍙ｅ緞锛氭秷鎭潯鏁?路 ${SCALE_LABELS[baseScale]}灏哄害 路 ${escHtml(selectedFile.nickname || selectedFile.filename)} 鍗曠嫭褰掍竴鍖?/div>`;
+    let html = `<div class="mc-summary">统计口径：消息条数 · ${SCALE_LABELS[baseScale]}尺度 · ${escHtml(selectedFile.nickname || selectedFile.filename)} 单文件归一化</div>`;
     html += '<div class="mc-single-heatmap">';
     for (const key of keys) {
       const count = baseGroups.get(key)?.length || 0;
       const alpha = count && max ? Math.min(0.9, 0.12 + (count / max) * 0.78) : 0;
       const hotClass = alpha > 0.55 ? ' is-hot' : '';
-      html += `<button type="button" class="mc-period-cell${hotClass}" style="--heat-alpha:${alpha.toFixed(3)}" data-fileid="${escHtml(selectedFile.id)}" data-scale="${escHtml(baseScale)}" data-period="${escHtml(key)}" title="${escHtml(SCALE_LABELS[baseScale])} 路 ${escHtml(key)} 路 ${fmtNum(count)} 鏉?><span class="mc-period-label">${escHtml(key)}</span><span class="mc-period-count">${count ? fmtNum(count) : '鈥?'}</span></button>`;
+      html += `<button type="button" class="mc-period-cell${hotClass}" style="--heat-alpha:${alpha.toFixed(3)}" data-fileid="${escHtml(selectedFile.id)}" data-scale="${escHtml(baseScale)}" data-period="${escHtml(key)}" title="${escHtml(SCALE_LABELS[baseScale])} · ${escHtml(key)} · ${fmtNum(count)} 条"><span class="mc-period-label">${escHtml(key)}</span><span class="mc-period-count">${count ? fmtNum(count) : '—'}</span></button>`;
     }
     html += '</div>';
     body.innerHTML = html;
@@ -1313,6 +1322,7 @@ function renderContent() {
     body.innerHTML  = '<div class="empty-hint">请先选择文件和时间段</div>';
     stats.innerHTML = '';
     applyContentFontSize(body);
+    syncContentWheelOverlay();
     return;
   }
 
@@ -1322,6 +1332,7 @@ function renderContent() {
     body.innerHTML  = '<div class="empty-hint">该时间段内无消息</div>';
     stats.innerHTML = '';
     applyContentFontSize(body);
+    syncContentWheelOverlay();
     return;
   }
 
@@ -1329,15 +1340,14 @@ function renderContent() {
   stats.innerHTML = `消息数：<span>${fmtNum(msgs.length)}</span> 条&ensp;|&ensp;字符数：<span>${fmtNum(totalChars)}</span>`;
 
   body.innerHTML = `
-    <div class="cv-wheel-zone cv-wheel-zone-period" data-wheel-zone="period" title="滚轮切换相邻时间"></div>
-    <div class="cv-wheel-zone cv-wheel-zone-font" data-wheel-zone="font" title="滚轮调整字号"></div>
     <div class="msg-lazy-list-wrap">
       <div class="msg-lazy-list"></div>
       <div class="msg-lazy-sentinel">继续加载...</div>
     </div>
   `;
   applyContentFontSize(body);
-  setupContentWheelZones(body);
+  syncContentWheelOverlay();
+  setupContentWheelZones();
   const container = body.querySelector('.msg-lazy-list');
   const sentinel = body.querySelector('.msg-lazy-sentinel');
   const nextIndex = appendContentBatch(container, msgs, 0);
@@ -1454,8 +1464,7 @@ function init() {
     btn.addEventListener('click', () => {
       const tab = btn.dataset.tab;
       activateTab(tab);
-      renderAnalysis();
-      scrollPaneToTop(tab);
+      if (tab === 'content') syncContentWheelOverlay();
     });
   });
 
@@ -1578,6 +1587,10 @@ function init() {
     renderContent();
   });
   $('cv-copy-btn').addEventListener('click', copyContent);
+
+  setupContentWheelZones();
+  syncContentWheelOverlay();
+  window.addEventListener('resize', syncContentWheelOverlay);
 }
 
 document.addEventListener('DOMContentLoaded', init);

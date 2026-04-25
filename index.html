@@ -131,6 +131,12 @@
           <label class="ctrl-lbl">阈值
             <select id="kw-min-count"></select>
           </label>
+          <label class="ctrl-lbl">高亮
+            <select id="kw-highlight"></select>
+          </label>
+          <label class="ctrl-lbl">衰减
+            <select id="kw-decay"></select>
+          </label>
         </div>
         <div id="kw-body" class="pane-body">
           <div class="empty-hint">请先导入文件</div>
@@ -155,8 +161,10 @@
           </button>
         </div>
         <div id="cv-stats" class="cv-stats"></div>
-        <div class="cv-wheel-zone cv-wheel-zone-period" data-wheel-zone="period" title="滚轮切换相邻时间"></div>
-        <div class="cv-wheel-zone cv-wheel-zone-font" data-wheel-zone="font" title="滚轮调整字号"></div>
+        <div class="cv-wheel-zone cv-wheel-zone-period" data-wheel-zone="period" title="滚轮切换相邻时间"><span class="zone-label">早晚</span></div>
+        <div class="cv-wheel-zone cv-wheel-zone-highlight" data-wheel-zone="highlight" title="滚轮调整高亮数量"><span class="zone-label">多少</span></div>
+        <div class="cv-wheel-zone cv-wheel-zone-decay" data-wheel-zone="decay" title="滚轮调整衰减幅度"><span class="zone-label">衰减</span></div>
+        <div class="cv-wheel-zone cv-wheel-zone-font" data-wheel-zone="font" title="滚轮调整字号"><span class="zone-label">大小</span></div>
         <div id="cv-body" class="pane-body content-pane">
           <div class="empty-hint">请先选择文件和时间段</div>
         </div>

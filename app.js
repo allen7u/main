@@ -412,6 +412,31 @@ function getSortedMessages(session, scale, period) {
   return session._sortedCache.get(key);
 }
 
+function getHighlightKeywords(session, scale, period, count) {
+  const msgs = getSortedMessages(session, scale, period);
+  if (!msgs.length) return [];
+  const kws = extractKeywords(msgs, count, 1);
+  return kws.map(k => k.word);
+}
+
+function applyKeywordHighlight(text, keywords, decayPercent) {
+  if (!keywords.length || !text) return escHtml(text);
+  const escaped = escHtml(text);
+  const decayFactor = (100 - decayPercent) / 100;
+  const baseAlpha = 0.85;
+  let result = escaped;
+  for (let i = 0; i < keywords.length; i++) {
+    const kw = keywords[i];
+    const escapedKw = escHtml(kw);
+    if (!escapedKw) continue;
+    const alpha = baseAlpha * Math.pow(decayFactor, i);
+    const style = `background: rgba(255, 235, 150, ${alpha.toFixed(2)}); border-radius: 2px; padding: 0 1px;`;
+    const mark = `<mark style="${style}">${escapedKw}</mark>`;
+    result = result.split(escapedKw).join(mark);
+  }
+  return result;
+}
+
 function getMaxMessageCount(session, scale) {
   if (!session._msgMaxCache) session._msgMaxCache = new Map();
   if (!session._msgMaxCache.has(scale)) {
@@ -483,7 +508,10 @@ const state = {
     scale: null,
     period: null,
     fontSize: 12,
-    wheelAt: { period: 0, font: 0 },
+    highlightCount: 4,    // number of keywords to highlight (1-50)
+    highlightDecay: 30,   // decay percentage (0-100)
+    wheelAt: { period: 0, font: 0, highlight: 0, decay: 0 },
+    wheelValueTimers: { period: null, font: null, highlight: null, decay: null },
     lazy: { token: 0, observer: null },
   },
 };
@@ -936,8 +964,27 @@ function adjustContentFontSize(step) {
 
 function setupContentWheelZones(root = $('tab-content')) {
   const periodZone = root?.querySelector('[data-wheel-zone="period"]');
+  const highlightZone = root?.querySelector('[data-wheel-zone="highlight"]');
+  const decayZone = root?.querySelector('[data-wheel-zone="decay"]');
   const fontZone = root?.querySelector('[data-wheel-zone="font"]');
-  if (!periodZone || !fontZone) return;
+  if (!periodZone || !highlightZone || !decayZone || !fontZone) return;
+
+  const showZoneValue = (zone, value, duration = 1500) => {
+    const label = zone.querySelector('.zone-label');
+    if (!label) return;
+    const originalText = label.dataset.original || label.textContent;
+    if (!label.dataset.original) label.dataset.original = originalText;
+    label.textContent = value;
+    label.classList.add('zone-value');
+    label.classList.remove('zone-label');
+    const key = zone.dataset.wheelZone;
+    if (state.cv.wheelValueTimers[key]) clearTimeout(state.cv.wheelValueTimers[key]);
+    state.cv.wheelValueTimers[key] = setTimeout(() => {
+      label.textContent = originalText;
+      label.classList.remove('zone-value');
+      label.classList.add('zone-label');
+    }, duration);
+  };
 
   const bindWheel = (node, key, handler) => {
     if (node.dataset.wheelBound === '1') return;
@@ -951,8 +998,40 @@ function setupContentWheelZones(root = $('tab-content')) {
     }, { passive: false });
   };
 
-  bindWheel(periodZone, 'period', delta => navigateContentPeriodBy(delta));
-  bindWheel(fontZone, 'font', delta => adjustContentFontSize(delta < 0 ? 1 : -1));
+  bindWheel(periodZone, 'period', delta => {
+    navigateContentPeriodBy(delta);
+    const keys = getCvPeriodKeys();
+    const idx = keys.indexOf(state.cv.period);
+    if (idx >= 0) {
+      showZoneValue(periodZone, state.cv.period);
+    }
+  });
+
+  bindWheel(highlightZone, 'highlight', delta => {
+    const next = clamp(state.cv.highlightCount + (delta > 0 ? 1 : -1), 1, 50);
+    if (next !== state.cv.highlightCount) {
+      state.cv.highlightCount = next;
+      $('kw-highlight').value = String(next);
+      renderContent();
+      showZoneValue(highlightZone, String(next));
+    }
+  });
+
+  bindWheel(decayZone, 'decay', delta => {
+    const step = 10;
+    const next = clamp(state.cv.highlightDecay + (delta > 0 ? step : -step), 0, 100);
+    if (next !== state.cv.highlightDecay) {
+      state.cv.highlightDecay = next;
+      $('kw-decay').value = String(next);
+      renderContent();
+      showZoneValue(decayZone, String(next) + '%');
+    }
+  });
+
+  bindWheel(fontZone, 'font', delta => {
+    adjustContentFontSize(delta < 0 ? 1 : -1);
+    showZoneValue(fontZone, state.cv.fontSize + 'px');
+  });
 }
 
 function renderAnalysis() {
@@ -1232,20 +1311,23 @@ function navigateToContent(fileId, scale, period) {
 }
 
 // ─── Content ──────────────────────────────────────────
-function buildMessageRow(m) {
+function buildMessageRow(m, keywords = [], decayPercent = 30) {
   const timeStr = m.time ? `${pad2(m.time.getHours())}:${pad2(m.time.getMinutes())}` : '';
   const sender  = m.senderRemark || m.senderNickname || m.senderWxid || '?';
   const display = getMsgDisplay(m);
   const isText  = isTextMsg(m.msgType);
+  const contentHtml = isText && keywords.length
+    ? applyKeywordHighlight(display, keywords, decayPercent)
+    : escHtml(display);
   return `<div class="msg-row">
     <span class="msg-time">${escHtml(timeStr)}</span>
     <span class="msg-sender" title="${escHtml(sender)}">${escHtml(sender)}</span>
-    <span class="msg-content${isText ? '' : ' non-text'}">${escHtml(display)}</span>
+    <span class="msg-content${isText ? '' : ' non-text'}">${contentHtml}</span>
     <span class="msg-time msg-time-ghost" aria-hidden="true">${escHtml(timeStr || '00:00')}</span>
   </div>`;
 }
 
-function appendContentBatch(container, msgs, start) {
+function appendContentBatch(container, msgs, start, keywords = [], decayPercent = 30) {
   const end = Math.min(start + CONTENT_LAZY_BATCH_SIZE, msgs.length);
   let html = '';
   let currentDay = null;
@@ -1257,14 +1339,14 @@ function appendContentBatch(container, msgs, start) {
       html += `<div class="msg-group"><div class="msg-group-date">${escHtml(day)}</div>`;
       currentDay = day;
     }
-    html += buildMessageRow(m);
+    html += buildMessageRow(m, keywords, decayPercent);
   }
   if (currentDay !== null) html += '</div>';
   container.insertAdjacentHTML('beforeend', html);
   return end;
 }
 
-function setupContentLazyLoading(container, sentinel, msgs, nextIndex, token) {
+function setupContentLazyLoading(container, sentinel, msgs, nextIndex, token, keywords = [], decayPercent = 30) {
   if (nextIndex >= msgs.length) {
     sentinel.hidden = true;
     return;
@@ -1281,7 +1363,7 @@ function setupContentLazyLoading(container, sentinel, msgs, nextIndex, token) {
     isLoading = true;
     scheduleIdleWork(() => {
       if (token !== state.cv.lazy.token) return;
-      nextIndex = appendContentBatch(container, msgs, nextIndex);
+      nextIndex = appendContentBatch(container, msgs, nextIndex, keywords, decayPercent);
       sentinel.hidden = nextIndex >= msgs.length;
       isLoading = false;
       if (!sentinel.hidden && shouldKeepLoading()) loadMore();
@@ -1307,6 +1389,8 @@ function renderContent() {
   const period = state.cv.period;
   const session = selectedSessions().find(s => s.id === fileId);
   const token   = state.cv.lazy.token;
+  const highlightCount = state.cv.highlightCount;
+  const highlightDecay = state.cv.highlightDecay;
 
   if (scale) state.cv.scale = scale;
 
@@ -1326,6 +1410,7 @@ function renderContent() {
     return;
   }
 
+  const keywords = getHighlightKeywords(session, scale, period, highlightCount);
   const totalChars = getCachedCharTotal(session, scale, period, msgs);
   stats.innerHTML = `消息数：<span>${fmtNum(msgs.length)}</span> 条&ensp;|&ensp;字符数：<span>${fmtNum(totalChars)}</span>`;
 
@@ -1339,8 +1424,8 @@ function renderContent() {
   setupContentWheelZones();
   const container = body.querySelector('.msg-lazy-list');
   const sentinel = body.querySelector('.msg-lazy-sentinel');
-  const nextIndex = appendContentBatch(container, msgs, 0);
-  setupContentLazyLoading(container, sentinel, msgs, nextIndex, token);
+  const nextIndex = appendContentBatch(container, msgs, 0, keywords, highlightDecay);
+  setupContentLazyLoading(container, sentinel, msgs, nextIndex, token, keywords, highlightDecay);
 }
 
 // ─── Copy Content ─────────────────────────────────────
@@ -1412,6 +1497,26 @@ async function handleFiles(files) {
 // ═══════════════════════════════════════════════════════
 function init() {
   hideLoading();
+
+  // ── Highlight dropdown (1-50) ──────────────────────
+  const kwHighlight = $('kw-highlight');
+  for (let i = 1; i <= 50; i++) {
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = String(i);
+    kwHighlight.appendChild(opt);
+  }
+  kwHighlight.value = String(state.cv.highlightCount);
+
+  // ── Decay dropdown (0%, 10%, ..., 100%) ───────────
+  const kwDecay = $('kw-decay');
+  for (let i = 0; i <= 100; i += 10) {
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    opt.textContent = String(i) + '%';
+    kwDecay.appendChild(opt);
+  }
+  kwDecay.value = String(state.cv.highlightDecay);
 
   const kwMinCount = $('kw-min-count');
   for (let i = 1; i <= 100; i++) {
@@ -1519,6 +1624,14 @@ function init() {
   $('kw-min-count').addEventListener('change', () => {
     state.kw.minCount = parseInt($('kw-min-count').value, 10) || 1;
     renderKeywords();
+  });
+  $('kw-highlight').addEventListener('change', () => {
+    state.cv.highlightCount = parseInt($('kw-highlight').value, 10) || 1;
+    renderContent();
+  });
+  $('kw-decay').addEventListener('change', () => {
+    state.cv.highlightDecay = parseInt($('kw-decay').value, 10) || 0;
+    renderContent();
   });
 
   // Composite dropdown cascade

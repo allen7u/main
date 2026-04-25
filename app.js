@@ -934,14 +934,6 @@ function adjustContentFontSize(step) {
   applyContentFontSize();
 }
 
-function syncContentWheelOverlay() {
-  const tab = $('tab-content');
-  const body = $('cv-body');
-  const overlay = tab?.querySelector('.cv-wheel-overlay');
-  if (!tab || !body || !overlay) return;
-  overlay.style.setProperty('--cv-overlay-top', `${body.offsetTop}px`);
-}
-
 function setupContentWheelZones(root = $('tab-content')) {
   const periodZone = root?.querySelector('[data-wheel-zone="period"]');
   const fontZone = root?.querySelector('[data-wheel-zone="font"]');
@@ -960,7 +952,7 @@ function setupContentWheelZones(root = $('tab-content')) {
   };
 
   bindWheel(periodZone, 'period', delta => navigateContentPeriodBy(delta));
-  bindWheel(fontZone, 'font', delta => adjustContentFontSize(delta < 0 ? 2 : -2));
+  bindWheel(fontZone, 'font', delta => adjustContentFontSize(delta < 0 ? 1 : -1));
 }
 
 function renderAnalysis() {
@@ -1322,7 +1314,6 @@ function renderContent() {
     body.innerHTML  = '<div class="empty-hint">请先选择文件和时间段</div>';
     stats.innerHTML = '';
     applyContentFontSize(body);
-    syncContentWheelOverlay();
     return;
   }
 
@@ -1332,7 +1323,6 @@ function renderContent() {
     body.innerHTML  = '<div class="empty-hint">该时间段内无消息</div>';
     stats.innerHTML = '';
     applyContentFontSize(body);
-    syncContentWheelOverlay();
     return;
   }
 
@@ -1346,7 +1336,6 @@ function renderContent() {
     </div>
   `;
   applyContentFontSize(body);
-  syncContentWheelOverlay();
   setupContentWheelZones();
   const container = body.querySelector('.msg-lazy-list');
   const sentinel = body.querySelector('.msg-lazy-sentinel');
@@ -1464,7 +1453,6 @@ function init() {
     btn.addEventListener('click', () => {
       const tab = btn.dataset.tab;
       activateTab(tab);
-      if (tab === 'content') syncContentWheelOverlay();
     });
   });
 
@@ -1589,8 +1577,6 @@ function init() {
   $('cv-copy-btn').addEventListener('click', copyContent);
 
   setupContentWheelZones();
-  syncContentWheelOverlay();
-  window.addEventListener('resize', syncContentWheelOverlay);
 }
 
 document.addEventListener('DOMContentLoaded', init);

@@ -1,0 +1,193 @@
+/* ───── Theme Color Variables ───── */
+
+/* Base variables (layout-related, not theme-specific) */
+:root {
+  --radius:      8px;
+  --shadow:      0 1px 3px rgba(0,0,0,.1), 0 1px 2px rgba(0,0,0,.06);
+  --shadow-md:   0 4px 6px rgba(0,0,0,.07), 0 2px 4px rgba(0,0,0,.06);
+  --font:        -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
+  --header-h:    48px;
+  --scale-h:     0px;
+}
+
+/* ═══════════════════════════════════════════════════════
+   基础主题 (Basic)
+   ═══════════════════════════════════════════════════════ */
+
+[data-theme="light"] {
+  --bg:          #f0f4f8;
+  --surface:     #ffffff;
+  --surface2:    #f1f5f9;
+  --border:      #e2e8f0;
+  --text:        #1a202c;
+  --text-muted:  #64748b;
+  --scrollbar-thumb:       #94a3b8;
+  --scrollbar-thumb-hover: #64748b;
+  --primary:     #3b82f6;
+  --primary-h:   #2563eb;
+  --danger:      #ef4444;
+  --danger-h:    #dc2626;
+  --success:     #22c55e;
+}
+
+[data-theme="dark"] {
+  --bg:         #0f172a;
+  --surface:    #1e293b;
+  --surface2:   #334155;
+  --border:     #475569;
+  --text:       #f1f5f9;
+  --text-muted: #94a3b8;
+  --scrollbar-thumb:       #64748b;
+  --scrollbar-thumb-hover: #94a3b8;
+  --primary:    #3b82f6;
+  --primary-h:  #2563eb;
+  --danger:     #ef4444;
+  --danger-h:   #dc2626;
+  --success:    #22c55e;
+}
+
+[data-theme="dark"] .file-status.ok    { color: #4ade80; }
+[data-theme="dark"] .file-status.err   { color: #f87171; }
+[data-theme="dark"] .file-status.loading { color: #93c5fd; }
+
+/* ═══════════════════════════════════════════════════════
+   柔和/粉彩系 (Soft/Pastel) — 低对比、柔和色调
+   ═══════════════════════════════════════════════════════ */
+
+/* Catppuccin Mocha — 暗色柔和 */
+[data-theme="catppuccin"] {
+  --bg:          #1e1e2e;
+  --surface:     #313244;
+  --surface2:    #45475a;
+  --border:      #6c7086;
+  --text:        #cdd6f4;
+  --text-muted:  #a6adc8;
+  --scrollbar-thumb:       #585b70;
+  --scrollbar-thumb-hover: #6c7086;
+  --primary:     #89b4fa;
+  --primary-h:   #74c7ec;
+  --danger:      #f38ba8;
+  --danger-h:    #eba0ac;
+  --success:     #a6e3a1;
+}
+
+[data-theme="catppuccin"] .file-status.ok    { color: #a6e3a1; }
+[data-theme="catppuccin"] .file-status.err   { color: #f38ba8; }
+[data-theme="catppuccin"] .file-status.loading { color: #89dceb; }
+
+/* Rosé Pine — 暗色优雅 */
+[data-theme="rose-pine"] {
+  --bg:          #191724;
+  --surface:     #1f1d2e;
+  --surface2:    #26233a;
+  --border:      #403d52;
+  --text:        #e0def4;
+  --text-muted:  #908caa;
+  --scrollbar-thumb:       #524f67;
+  --scrollbar-thumb-hover: #6e6a86;
+  --primary:     #eb6f92;
+  --primary-h:   #f4c2d7;
+  --danger:      #eb6f92;
+  --danger-h:    #b4637a;
+  --success:     #9ccfd8;
+}
+
+[data-theme="rose-pine"] .file-status.ok    { color: #9ccfd8; }
+[data-theme="rose-pine"] .file-status.err   { color: #eb6f92; }
+[data-theme="rose-pine"] .file-status.loading { color: #c4a7e7; }
+
+/* ═══════════════════════════════════════════════════════
+   冷色极简系 (Cool Minimalist) — 蓝灰色调、极简干净
+   ═══════════════════════════════════════════════════════ */
+
+/* Nord — 冷蓝灰色 */
+[data-theme="nord"] {
+  --bg:          #2e3440;
+  --surface:     #3b4252;
+  --surface2:    #434c5e;
+  --border:      #4c566a;
+  --text:        #eceff4;
+  --text-muted:  #d8dee9;
+  --scrollbar-thumb:       #5e6687;
+  --scrollbar-thumb-hover: #7b88a1;
+  --primary:     #88c0d0;
+  --primary-h:   #81a1c1;
+  --danger:      #bf616a;
+  --danger-h:    #d5756c;
+  --success:     #a3be8c;
+}
+
+[data-theme="nord"] .file-status.ok    { color: #a3be8c; }
+[data-theme="nord"] .file-status.err   { color: #bf616a; }
+[data-theme="nord"] .file-status.loading { color: #88c0d0; }
+
+/* ═══════════════════════════════════════════════════════
+   暖色护眼系 (Warm Eye-friendly) — 暖色、低刺激
+   ═══════════════════════════════════════════════════════ */
+
+/* Gruvbox Dark — 暖色复古 */
+[data-theme="gruvbox"] {
+  --bg:          #282828;
+  --surface:     #3c3836;
+  --surface2:    #504945;
+  --border:      #665c54;
+  --text:        #ebdbb2;
+  --text-muted:  #d5c4a1;
+  --scrollbar-thumb:       #928374;
+  --scrollbar-thumb-hover: #a89984;
+  --primary:     #83a598;
+  --primary-h:   #689d6a;
+  --danger:      #fb4934;
+  --danger-h:    #cc241d;
+  --success:     #b8bb26;
+}
+
+[data-theme="gruvbox"] .file-status.ok    { color: #b8bb26; }
+[data-theme="gruvbox"] .file-status.err   { color: #fb4934; }
+[data-theme="gruvbox"] .file-status.loading { color: #83a598; }
+
+/* ═══════════════════════════════════════════════════════
+   经典高对比系 (Classic High Contrast) — 强语法区分、经典
+   ═══════════════════════════════════════════════════════ */
+
+/* Monokai — 经典高对比 */
+[data-theme="monokai"] {
+  --bg:          #272822;
+  --surface:     #3e3d32;
+  --surface2:    #49483e;
+  --border:      #75715e;
+  --text:        #f8f8f2;
+  --text-muted:  #cfcfc2;
+  --scrollbar-thumb:       #90907a;
+  --scrollbar-thumb-hover: #a6a692;
+  --primary:     #66d9ef;
+  --primary-h:   #a6e22e;
+  --danger:      #f92672;
+  --danger-h:    #e5666a;
+  --success:     #a6e22e;
+}
+
+[data-theme="monokai"] .file-status.ok    { color: #a6e22e; }
+[data-theme="monokai"] .file-status.err   { color: #f92672; }
+[data-theme="monokai"] .file-status.loading { color: #66d9ef; }
+
+/* Dracula — 紫色调高对比 */
+[data-theme="dracula"] {
+  --bg:          #282a36;
+  --surface:     #44475a;
+  --surface2:    #343746;
+  --border:      #6272a4;
+  --text:        #f8f8f2;
+  --text-muted:  #bd93f9;
+  --scrollbar-thumb:       #6272a4;
+  --scrollbar-thumb-hover: #8be9fd;
+  --primary:     #bd93f9;
+  --primary-h:   #ff79c6;
+  --danger:      #ff5555;
+  --danger-h:    #f28c8c;
+  --success:     #50fa7b;
+}
+
+[data-theme="dracula"] .file-status.ok    { color: #50fa7b; }
+[data-theme="dracula"] .file-status.err   { color: #ff5555; }
+[data-theme="dracula"] .file-status.loading { color: #8be9fd; }

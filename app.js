@@ -1527,20 +1527,16 @@ function init() {
   }
   kwMinCount.value = String(state.kw.minCount);
 
-  // ── Theme toggle ──────────────────────────────────
-  const themeBtn  = $('theme-toggle');
-  const moonIcon  = themeBtn.querySelector('.icon-moon');
-  const sunIcon   = themeBtn.querySelector('.icon-sun');
-  const saved     = localStorage.getItem('theme') || 'light';
+  // ── Theme selector ──────────────────────────────────
+  const themeSelect = $('theme-select');
+  const saved       = localStorage.getItem('theme') || 'light';
   document.documentElement.dataset.theme = saved;
-  if (saved === 'dark') { moonIcon.style.display = 'none'; sunIcon.style.display = ''; }
+  themeSelect.value = saved;
 
-  themeBtn.addEventListener('click', () => {
-    const isDark = document.documentElement.dataset.theme === 'dark';
-    document.documentElement.dataset.theme = isDark ? 'light' : 'dark';
-    localStorage.setItem('theme', isDark ? 'light' : 'dark');
-    moonIcon.style.display = isDark ? '' : 'none';
-    sunIcon.style.display  = isDark ? 'none' : '';
+  themeSelect.addEventListener('change', () => {
+    const theme = themeSelect.value;
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('theme', theme);
   });
 
   // ── Scale checkboxes ──────────────────────────────

@@ -18,7 +18,7 @@
   --shadow-md:   0 4px 6px rgba(0,0,0,.07), 0 2px 4px rgba(0,0,0,.06);
   --font:        -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', sans-serif;
   --header-h:    48px;
-  --scale-h:     44px;
+  --scale-h:     0px;
 }
 [data-theme="dark"] {
   --bg:         #0f172a;
@@ -73,6 +73,14 @@ a { color: var(--primary); }
   font-weight: 600;
   font-size: 15px;
   color: var(--primary);
+  flex-shrink: 0;
+}
+.scale-bar-center {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  justify-content: center;
 }
 .icon-btn {
   display: flex;
@@ -84,20 +92,11 @@ a { color: var(--primary); }
   background: var(--surface2);
   color: var(--text-muted);
   transition: background .15s, color .15s;
+  flex-shrink: 0;
 }
 .icon-btn:hover { background: var(--border); color: var(--text); }
 
-/* ───── Scale Bar ───── */
-.scale-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: var(--scale-h);
-  padding: 0 16px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
+/* ───── Scale (now inside header) ───── */
 .scale-label {
   font-size: 12px;
   font-weight: 600;

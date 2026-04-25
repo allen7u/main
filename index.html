@@ -9,13 +9,21 @@
 <body>
 <div id="app">
 
-  <!-- Header -->
+  <!-- Header + Scale bar combined -->
   <header class="header">
     <div class="header-brand">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="22" height="22">
-        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-      </svg>
       <span>聊天记录分析工具</span>
+    </div>
+    <div class="scale-bar-center">
+      <span class="scale-label">时间尺度</span>
+      <div class="scale-checks">
+        <label class="scale-check"><input type="radio" name="scale" value="year"><span>年</span></label>
+        <label class="scale-check"><input type="radio" name="scale" value="month"><span>月</span></label>
+        <label class="scale-check"><input type="radio" name="scale" value="week"><span>周</span></label>
+        <label class="scale-check"><input type="radio" name="scale" value="day"><span>日</span></label>
+        <label class="scale-check"><input type="radio" name="scale" value="hour"><span>时</span></label>
+        <label class="scale-check"><input type="radio" name="scale" value="minute"><span>分</span></label>
+      </div>
     </div>
     <button id="theme-toggle" class="icon-btn" title="切换主题">
       <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
@@ -34,19 +42,6 @@
       </svg>
     </button>
   </header>
-
-  <!-- Scale bar -->
-  <div class="scale-bar">
-    <span class="scale-label">时间尺度</span>
-    <div class="scale-checks">
-      <label class="scale-check"><input type="radio" name="scale" value="year"><span>年</span></label>
-      <label class="scale-check"><input type="radio" name="scale" value="month"><span>月</span></label>
-      <label class="scale-check"><input type="radio" name="scale" value="week"><span>周</span></label>
-      <label class="scale-check"><input type="radio" name="scale" value="day"><span>日</span></label>
-      <label class="scale-check"><input type="radio" name="scale" value="hour"><span>时</span></label>
-      <label class="scale-check"><input type="radio" name="scale" value="minute"><span>分</span></label>
-    </div>
-  </div>
 
   <!-- Main two-column layout -->
   <div class="main-layout">
@@ -112,30 +107,28 @@
       <!-- ─ Keywords tab ─ -->
       <div id="tab-keywords" class="tab-pane">
         <div class="pane-controls">
-          <label class="ctrl-lbl">时间段
-            <select id="kw-period"></select>
-          </label>
+          <select id="kw-period" hidden></select>
           <label class="ctrl-lbl" id="kw-year-lbl" hidden>年<select id="kw-year"></select></label>
           <label class="ctrl-lbl" id="kw-month-lbl" hidden>月<select id="kw-month"></select></label>
           <label class="ctrl-lbl" id="kw-week-lbl" hidden>周<select id="kw-week"></select></label>
           <label class="ctrl-lbl" id="kw-day-lbl" hidden>日<select id="kw-day"></select></label>
           <label class="ctrl-lbl" id="kw-hour-lbl" hidden>时<select id="kw-hour"></select></label>
           <label class="ctrl-lbl" id="kw-minute-lbl" hidden>分<select id="kw-minute"></select></label>
-          <label class="ctrl-lbl">关键词数
-            <select id="kw-topn">
+          <label class="ctrl-lbl">关键词
+            <select id="kw-topn" title="关键词卡片显示的最大关键词数量">
               <option value="10">10</option>
               <option value="20" selected>20</option>
               <option value="50">50</option>
             </select>
           </label>
           <label class="ctrl-lbl">阈值
-            <select id="kw-min-count"></select>
+            <select id="kw-min-count" title="关键词出现次数的最小阈值"></select>
           </label>
           <label class="ctrl-lbl">高亮
-            <select id="kw-highlight"></select>
+            <select id="kw-highlight" title="正文内容中高亮显示的关键词数量"></select>
           </label>
           <label class="ctrl-lbl">衰减
-            <select id="kw-decay"></select>
+            <select id="kw-decay" title="高亮关键词的颜色亮度递减幅度百分比"></select>
           </label>
         </div>
         <div id="kw-body" class="pane-body">

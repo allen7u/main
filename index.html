@@ -97,6 +97,7 @@
         <button class="tab-btn active" data-tab="wordcount">消息统计</button>
         <button class="tab-btn"        data-tab="keywords">关键词统计</button>
         <button class="tab-btn"        data-tab="content">正文内容</button>
+        <button class="tab-btn"        data-tab="aisummary">AI总结</button>
       </div>
 
       <!-- ─ Message count tab ─ -->
@@ -159,6 +160,26 @@
             </svg>
             复制
           </button>
+          <button id="cv-summary-all-btn" class="primary-btn-sm" title="总结当前时间段所有消息">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <line x1="16" y1="13" x2="8" y2="13"/>
+              <line x1="16" y1="17" x2="8" y2="17"/>
+              <polyline points="10 9 9 9 8 9"/>
+            </svg>
+            总结全文
+          </button>
+          <button id="cv-summary-selected-btn" class="primary-btn-sm" title="总结选中的文本（需先在正文区选择文本）" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <line x1="16" y1="13" x2="8" y2="13"/>
+              <line x1="16" y1="17" x2="8" y2="17"/>
+              <circle cx="10" cy="9" r="1"/>
+            </svg>
+            总结选中
+          </button>
         </div>
         <div id="cv-stats" class="cv-stats"></div>
         <div class="cv-wheel-zone cv-wheel-zone-period" data-wheel-zone="period" title="滚轮切换相邻时间"><span class="zone-label">早晚</span></div>
@@ -167,6 +188,40 @@
         <div class="cv-wheel-zone cv-wheel-zone-font" data-wheel-zone="font" title="滚轮调整字号"><span class="zone-label">大小</span></div>
         <div id="cv-body" class="pane-body content-pane">
           <div class="empty-hint">请先选择文件和时间段</div>
+        </div>
+      </div>
+
+      <!-- ─ AI Summary tab ─ -->
+      <div id="tab-aisummary" class="tab-pane">
+        <div class="pane-controls ai-controls">
+          <label class="ctrl-lbl">模型
+            <select id="ai-model">
+              <option value="glm-5阿里云特价" selected>glm-5阿里云特价</option>
+              <option value="gpt-4o">gpt-4o</option>
+              <option value="gpt-4o-mini">gpt-4o-mini</option>
+              <option value="claude-3-5-sonnet">claude-3-5-sonnet</option>
+            </select>
+          </label>
+          <label class="ctrl-lbl">温度
+            <select id="ai-temperature">
+              <option value="0.3">0.3 (严谨)</option>
+              <option value="0.5">0.5 (平衡)</option>
+              <option value="0.7" selected>0.7 (适中)</option>
+              <option value="0.9">0.9 (创意)</option>
+              <option value="1.0">1.0 (随机)</option>
+            </select>
+          </label>
+          <button id="ai-settings-btn" class="secondary-btn-sm" title="配置API设置">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+            设置
+          </button>
+        </div>
+        <div id="ai-context-info" class="ai-context-info"></div>
+        <div id="ai-body" class="pane-body ai-output-pane">
+          <div class="empty-hint">请从正文内容页点击"总结全文"或"总结选中"</div>
         </div>
       </div>
 
@@ -183,6 +238,37 @@
 
   <!-- Toast -->
   <div id="toast-container" class="toast-container"></div>
+
+  <!-- AI Settings Modal -->
+  <div id="ai-settings-modal" class="modal-overlay" hidden>
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>AI API 设置</h3>
+        <button id="ai-modal-close" class="modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="modal-field">
+          <span>Base URL</span>
+          <input type="text" id="ai-base-url" value="https://api.openclawcn.net" placeholder="https://api.openclawcn.net">
+        </label>
+        <label class="modal-field">
+          <span>API Key</span>
+          <input type="password" id="ai-api-key" placeholder="输入API密钥">
+        </label>
+        <label class="modal-field">
+          <span>自定义提示词</span>
+          <textarea id="ai-custom-prompt" rows="4" placeholder="可选：自定义总结提示词，留空使用默认"></textarea>
+        </label>
+        <div class="modal-field-hint">
+          <small>提示词变量：{{content}} 将被替换为聊天内容</small>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="ai-modal-save" class="primary-btn">保存设置</button>
+        <button id="ai-modal-cancel" class="secondary-btn">取消</button>
+      </div>
+    </div>
+  </div>
 
 </div><!-- /app -->
 

@@ -423,14 +423,14 @@ function applyKeywordHighlight(text, keywords, decayPercent) {
   if (!keywords.length || !text) return escHtml(text);
   const escaped = escHtml(text);
   const decayFactor = (100 - decayPercent) / 100;
-  const baseAlpha = 0.85;
   let result = escaped;
   for (let i = 0; i < keywords.length; i++) {
     const kw = keywords[i];
     const escapedKw = escHtml(kw);
     if (!escapedKw) continue;
-    const alpha = baseAlpha * Math.pow(decayFactor, i);
-    const style = `background: rgba(255, 235, 150, ${alpha.toFixed(2)}); border-radius: 2px; padding: 0 1px;`;
+    const brightness = Math.round(100 * Math.pow(decayFactor, i));
+    const alpha = 0.85 * Math.pow(decayFactor, i);
+    const style = `background: rgba(255, 235, 150, ${alpha.toFixed(2)}); filter: brightness(${brightness}%); border-radius: 2px; padding: 0 1px;`;
     const mark = `<mark style="${style}">${escapedKw}</mark>`;
     result = result.split(escapedKw).join(mark);
   }
@@ -1527,16 +1527,20 @@ function init() {
   }
   kwMinCount.value = String(state.kw.minCount);
 
-  // ── Theme selector ──────────────────────────────────
-  const themeSelect = $('theme-select');
-  const saved       = localStorage.getItem('theme') || 'light';
+  // ── Theme toggle ──────────────────────────────────
+  const themeBtn  = $('theme-toggle');
+  const moonIcon  = themeBtn.querySelector('.icon-moon');
+  const sunIcon   = themeBtn.querySelector('.icon-sun');
+  const saved     = localStorage.getItem('theme') || 'light';
   document.documentElement.dataset.theme = saved;
-  themeSelect.value = saved;
+  if (saved === 'dark') { moonIcon.style.display = 'none'; sunIcon.style.display = ''; }
 
-  themeSelect.addEventListener('change', () => {
-    const theme = themeSelect.value;
-    document.documentElement.dataset.theme = theme;
-    localStorage.setItem('theme', theme);
+  themeBtn.addEventListener('click', () => {
+    const isDark = document.documentElement.dataset.theme === 'dark';
+    document.documentElement.dataset.theme = isDark ? 'light' : 'dark';
+    localStorage.setItem('theme', isDark ? 'light' : 'dark');
+    moonIcon.style.display = isDark ? '' : 'none';
+    sunIcon.style.display  = isDark ? 'none' : '';
   });
 
   // ── Scale checkboxes ──────────────────────────────

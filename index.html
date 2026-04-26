@@ -196,10 +196,22 @@
         <div class="pane-controls ai-controls">
           <label class="ctrl-lbl">模型
             <select id="ai-model">
-              <option value="glm-5阿里云特价" selected>glm-5阿里云特价</option>
-              <option value="gpt-4o">gpt-4o</option>
-              <option value="gpt-4o-mini">gpt-4o-mini</option>
-              <option value="claude-3-5-sonnet">claude-3-5-sonnet</option>
+              <option value="gpt-5.4" selected>gpt-5.4</option>
+              <option value="glm-4.7阿里云特价">glm-4.7阿里云特价</option>
+              <option value="glm-5阿里云特价">glm-5阿里云特价</option>
+              <option value="MiniMax-M2.5阿里云特价">MiniMax-M2.5阿里云特价</option>
+              <option value="kimi-k2.5阿里云特价">kimi-k2.5阿里云特价</option>
+              <option value="火山DeepSeek-V3.2特价">火山DeepSeek-V3.2特价</option>
+              <option value="火山GLM-4.7特价">火山GLM-4.7特价</option>
+              <option value="火山Kimi-K2.5特价">火山Kimi-K2.5特价</option>
+              <option value="火山MiniMax-M2.5特价">火山MiniMax-M2.5特价</option>
+              <option value="qwen3-max-2026-01-23阿里云特价">qwen3-max-2026-01-23阿里云特价</option>
+              <option value="qwen3.5-plus阿里云特价">qwen3.5-plus阿里云特价</option>
+              <option value="qwen3.6-plus阿里云特价">qwen3.6-plus阿里云特价</option>
+              <option value="Doubao-Seed-2.0-Code特价">Doubao-Seed-2.0-Code特价</option>
+              <option value="Doubao-Seed-2.0-lite特价">Doubao-Seed-2.0-lite特价</option>
+              <option value="Doubao-Seed-2.0-pro特价">Doubao-Seed-2.0-pro特价</option>
+              <option value="Doubao-Seed-Code特价">Doubao-Seed-Code特价</option>
             </select>
           </label>
           <label class="ctrl-lbl">温度
@@ -220,6 +232,9 @@
           </button>
         </div>
         <div id="ai-context-info" class="ai-context-info"></div>
+        <div class="cv-wheel-zone cv-wheel-zone-highlight" data-wheel-zone="highlight" title="滚轮调整高亮数量"><span class="zone-label">多少</span></div>
+        <div class="cv-wheel-zone cv-wheel-zone-decay" data-wheel-zone="decay" title="滚轮调整衰减幅度"><span class="zone-label">衰减</span></div>
+        <div class="cv-wheel-zone cv-wheel-zone-font" data-wheel-zone="font" title="滚轮调整字号"><span class="zone-label">大小</span></div>
         <div id="ai-body" class="pane-body ai-output-pane">
           <div class="empty-hint">请从正文内容页点击"总结全文"或"总结选中"</div>
         </div>
@@ -258,7 +273,7 @@
         <label class="modal-field">
           <span>可用模型列表</span>
           <textarea id="ai-models-list" rows="3" placeholder="每行一个模型名称，或用逗号分隔"></textarea>
-          <div class="modal-field-hint"><small>示例：glm-5阿里云特价, gpt-4o, gpt-4o-mini</small></div>
+          <div class="modal-field-hint"><small>示例：gpt-5.4, glm-5阿里云特价, qwen3.6-plus阿里云特价</small></div>
         </label>
         <label class="modal-field">
           <span>自定义提示词</span>

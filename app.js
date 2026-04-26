@@ -437,6 +437,23 @@ function applyKeywordHighlight(text, keywords, decayPercent) {
   return result;
 }
 
+function getAISummaryHighlightKeywords() {
+  const fileId = state.cv.fileId;
+  const scale = state.cv.scale || getFinestScale(activeScalesList());
+  const period = state.cv.period;
+  const session = state.sessions.find(s => s.id === fileId);
+  if (!session || !scale || !period || !state.cv.highlightCount) return [];
+  return getHighlightKeywords(session, scale, period, state.cv.highlightCount);
+}
+
+function renderAISummaryOutput(outputEl, text) {
+  if (!outputEl) return;
+  const keywords = getAISummaryHighlightKeywords();
+  outputEl.innerHTML = keywords.length
+    ? applyKeywordHighlight(text, keywords, state.cv.highlightDecay)
+    : escHtml(text);
+}
+
 function getMaxMessageCount(session, scale) {
   if (!session._msgMaxCache) session._msgMaxCache = new Map();
   if (!session._msgMaxCache.has(scale)) {
@@ -487,6 +504,25 @@ function getPeriodStartDate(key, scale) {
 // ═══════════════════════════════════════════════════════
 //  Application State
 // ═══════════════════════════════════════════════════════
+const DEFAULT_AI_MODELS = [
+  'gpt-5.4',
+  'glm-4.7阿里云特价',
+  'glm-5阿里云特价',
+  'MiniMax-M2.5阿里云特价',
+  'kimi-k2.5阿里云特价',
+  '火山DeepSeek-V3.2特价',
+  '火山GLM-4.7特价',
+  '火山Kimi-K2.5特价',
+  '火山MiniMax-M2.5特价',
+  'qwen3-max-2026-01-23阿里云特价',
+  'qwen3.5-plus阿里云特价',
+  'qwen3.6-plus阿里云特价',
+  'Doubao-Seed-2.0-Code特价',
+  'Doubao-Seed-2.0-lite特价',
+  'Doubao-Seed-2.0-pro特价',
+  'Doubao-Seed-Code特价',
+];
+
 const state = {
   sessions:  [],
   selected:  new Set(),
@@ -510,16 +546,16 @@ const state = {
     fontSize: 12,
     highlightCount: 4,    // number of keywords to highlight (1-50)
     highlightDecay: 30,   // decay percentage (0-100)
-    wheelAt: { period: 0, font: 0, highlight: 0, decay: 0 },
-    wheelValueTimers: { period: null, font: null, highlight: null, decay: null },
+    wheelCommitTimers: { period: null, font: null, highlight: null, decay: null },
+    wheelPreview: { period: null, font: null, highlight: null, decay: null },
     lazy: { token: 0, observer: null },
     selectionText: null,  // Selected text for "总结选中"
   },
   ai: {
     baseUrl: 'https://api.openclawcn.net',
     apiKey: '',
-    model: 'glm-5阿里云特价',
-    models: ['glm-5阿里云特价', 'gpt-4o', 'gpt-4o-mini', 'claude-3-5-sonnet'],
+    model: DEFAULT_AI_MODELS[0],
+    models: [...DEFAULT_AI_MODELS],
     temperature: 0.7,
     customPrompt: '',
     maxTokens: 2048,
@@ -979,82 +1015,128 @@ function navigateContentPeriodBy(step) {
   scrollPaneToTop('content');
 }
 
-function adjustContentFontSize(step) {
-  const next = clamp((state.cv.fontSize || 12) + step, 10, 22);
-  if (next === state.cv.fontSize) return;
-  state.cv.fontSize = next;
-  applyContentFontSize();
+const WHEEL_COMMIT_DELAY = 500;
+
+function wheelZonesFor(key) {
+  return [...document.querySelectorAll(`[data-wheel-zone="${key}"]`)];
 }
 
-function setupContentWheelZones(root = $('tab-content')) {
-  const periodZone = root?.querySelector('[data-wheel-zone="period"]');
-  const highlightZone = root?.querySelector('[data-wheel-zone="highlight"]');
-  const decayZone = root?.querySelector('[data-wheel-zone="decay"]');
-  const fontZone = root?.querySelector('[data-wheel-zone="font"]');
-  if (!periodZone || !highlightZone || !decayZone || !fontZone) return;
+function formatWheelZoneValue(key, value) {
+  if (key === 'decay') return `${value}%`;
+  if (key === 'font') return `${value}px`;
+  return String(value);
+}
 
-  const showZoneValue = (zone, value, duration = 1500) => {
+function showWheelZoneValue(key, value) {
+  const display = formatWheelZoneValue(key, value);
+  for (const zone of wheelZonesFor(key)) {
     const label = zone.querySelector('.zone-label');
-    if (!label) return;
-    const originalText = label.dataset.original || label.textContent;
-    if (!label.dataset.original) label.dataset.original = originalText;
-    label.textContent = value;
+    if (!label) continue;
+    if (!label.dataset.original) label.dataset.original = label.textContent;
+    label.textContent = display;
     label.classList.add('zone-value');
-    label.classList.remove('zone-label');
-    const key = zone.dataset.wheelZone;
-    if (state.cv.wheelValueTimers[key]) clearTimeout(state.cv.wheelValueTimers[key]);
-    state.cv.wheelValueTimers[key] = setTimeout(() => {
-      label.textContent = originalText;
-      label.classList.remove('zone-value');
-      label.classList.add('zone-label');
-    }, duration);
-  };
+  }
+}
+
+function hideWheelZoneValue(key) {
+  for (const zone of wheelZonesFor(key)) {
+    const label = zone.querySelector('.zone-label');
+    if (!label) continue;
+    label.textContent = label.dataset.original || label.textContent;
+    label.classList.remove('zone-value');
+  }
+}
+
+function scheduleWheelCommit(key, commit) {
+  if (state.cv.wheelCommitTimers[key]) clearTimeout(state.cv.wheelCommitTimers[key]);
+  state.cv.wheelCommitTimers[key] = setTimeout(() => {
+    commit();
+    state.cv.wheelPreview[key] = null;
+    state.cv.wheelCommitTimers[key] = null;
+    requestAnimationFrame(() => hideWheelZoneValue(key));
+  }, WHEEL_COMMIT_DELAY);
+}
+
+function setupContentWheelZones(root = document) {
+  if (!root) return;
 
   const bindWheel = (node, key, handler) => {
     if (node.dataset.wheelBound === '1') return;
     node.dataset.wheelBound = '1';
     node.addEventListener('wheel', e => {
       e.preventDefault();
-      const now = Date.now();
-      if (now - state.cv.wheelAt[key] < 180) return;
-      state.cv.wheelAt[key] = now;
+      if (e.deltaY === 0) return;
       handler(e.deltaY > 0 ? 1 : -1);
     }, { passive: false });
   };
 
-  bindWheel(periodZone, 'period', delta => {
-    navigateContentPeriodBy(delta);
-    const keys = getCvPeriodKeys();
-    const idx = keys.indexOf(state.cv.period);
-    if (idx >= 0) {
-      showZoneValue(periodZone, state.cv.period);
-    }
+  root.querySelectorAll('[data-wheel-zone="period"]').forEach(periodZone => {
+    bindWheel(periodZone, 'period', delta => {
+      const keys = getCvPeriodKeys();
+      const current = state.cv.wheelPreview.period || state.cv.period;
+      const currentIndex = keys.indexOf(current);
+      if (!keys.length || currentIndex < 0) {
+        showWheelZoneValue('period', state.cv.period || '');
+        scheduleWheelCommit('period', () => {});
+        return;
+      }
+      const nextIndex = clamp(currentIndex + delta, 0, keys.length - 1);
+      const next = keys[nextIndex];
+      state.cv.wheelPreview.period = next;
+      showWheelZoneValue('period', next);
+      scheduleWheelCommit('period', () => {
+        if (next === state.cv.period) return;
+        state.cv.period = next;
+        $('cv-period').value = state.cv.period;
+        renderContent();
+        scrollPaneToTop('content');
+      });
+    });
   });
 
-  bindWheel(highlightZone, 'highlight', delta => {
-    const next = clamp(state.cv.highlightCount + (delta > 0 ? 1 : -1), 0, 50);
-    if (next !== state.cv.highlightCount) {
+  root.querySelectorAll('[data-wheel-zone="highlight"]').forEach(highlightZone => {
+    bindWheel(highlightZone, 'highlight', delta => {
+      const base = state.cv.wheelPreview.highlight ?? state.cv.highlightCount;
+      const next = clamp(base + (delta > 0 ? 1 : -1), 0, 50);
+      state.cv.wheelPreview.highlight = next;
       state.cv.highlightCount = next;
       $('kw-highlight').value = String(next);
-      renderContent();
-      showZoneValue(highlightZone, String(next));
-    }
+      showWheelZoneValue('highlight', next);
+      scheduleWheelCommit('highlight', () => {
+        renderContent();
+        refreshAISummaryHighlight();
+      });
+    });
   });
 
-  bindWheel(decayZone, 'decay', delta => {
-    const step = 10;
-    const next = clamp(state.cv.highlightDecay + (delta > 0 ? step : -step), 0, 100);
-    if (next !== state.cv.highlightDecay) {
+  root.querySelectorAll('[data-wheel-zone="decay"]').forEach(decayZone => {
+    bindWheel(decayZone, 'decay', delta => {
+      const step = 10;
+      const base = state.cv.wheelPreview.decay ?? state.cv.highlightDecay;
+      const next = clamp(base + (delta > 0 ? step : -step), 0, 100);
+      state.cv.wheelPreview.decay = next;
       state.cv.highlightDecay = next;
       $('kw-decay').value = String(next);
-      renderContent();
-      showZoneValue(decayZone, String(next) + '%');
-    }
+      showWheelZoneValue('decay', next);
+      scheduleWheelCommit('decay', () => {
+        renderContent();
+        refreshAISummaryHighlight();
+      });
+    });
   });
 
-  bindWheel(fontZone, 'font', delta => {
-    adjustContentFontSize(delta < 0 ? 1 : -1);
-    showZoneValue(fontZone, state.cv.fontSize + 'px');
+  root.querySelectorAll('[data-wheel-zone="font"]').forEach(fontZone => {
+    bindWheel(fontZone, 'font', delta => {
+      const base = state.cv.wheelPreview.font ?? state.cv.fontSize;
+      const next = clamp(base + (delta < 0 ? 1 : -1), 10, 22);
+      state.cv.wheelPreview.font = next;
+      state.cv.fontSize = next;
+      showWheelZoneValue('font', next);
+      scheduleWheelCommit('font', () => {
+        applyContentFontSize();
+        applyAISummaryFontSize();
+      });
+    });
   });
 }
 
@@ -1532,7 +1614,9 @@ function clearSummaryCache(fileId, period, mode) {
 
 function updateModelDropdown() {
   const sel = $('ai-model');
-  const models = state.ai.models || [];
+  const models = state.ai.models?.length ? state.ai.models : [...DEFAULT_AI_MODELS];
+  state.ai.models = models;
+  if (!models.includes(state.ai.model)) state.ai.model = models[0] || DEFAULT_AI_MODELS[0];
   sel.innerHTML = '';
   for (const m of models) {
     const opt = document.createElement('option');
@@ -1635,11 +1719,21 @@ async function streamAISummary(content, mode, forceRegenerate = false) {
   body.innerHTML = `
     <div class="ai-streaming-header">
       <span class="ai-streaming-status">正在连接...</span>
-      <span class="ai-streaming-timer" id="ai-timer">0秒</span>
+      <div class="ai-header-actions">
+        <button id="ai-copy-summary-btn" class="secondary-btn-sm" title="复制AI总结到剪切板">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+          </svg>
+          复制
+        </button>
+        <span class="ai-streaming-timer" id="ai-timer">0秒</span>
+      </div>
     </div>
     <div class="ai-streaming-output"></div>
   `;
   applyAISummaryFontSize(body);
+  bindAISummaryCopyButton();
 
   const outputEl = body.querySelector('.ai-streaming-output');
   const statusEl = body.querySelector('.ai-streaming-status');
@@ -1729,7 +1823,7 @@ async function streamAISummary(content, mode, forceRegenerate = false) {
               outputEl.innerHTML = '';
             }
             state.ai.streamingText += deltaContent;
-            outputEl.textContent = state.ai.streamingText;
+            renderAISummaryOutput(outputEl, state.ai.streamingText);
           }
         } catch (parseErr) {
           // Skip unparseable lines
@@ -1781,25 +1875,51 @@ function renderCachedSummary(cache, elapsedMs = null) {
   body.innerHTML = `
     <div class="ai-result-header">
       <span class="ai-cache-info">已缓存 (${cacheAgeText} · ${escHtml(cache.model)})</span>
-      <button id="ai-regenerate-btn" class="secondary-btn-sm" title="重新生成总结">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-          <path d="M23 4v6h-6"/>
-          <path d="M1 20v-6h6"/>
-          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
-        </svg>
-        重新生成
-      </button>
+      <div class="ai-header-actions">
+        <button id="ai-copy-summary-btn" class="secondary-btn-sm" title="复制AI总结到剪切板">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+          </svg>
+          复制
+        </button>
+        <button id="ai-regenerate-btn" class="secondary-btn-sm" title="重新生成总结">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+            <path d="M23 4v6h-6"/>
+            <path d="M1 20v-6h6"/>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+          </svg>
+          重新生成
+        </button>
+      </div>
     </div>
     <div class="ai-streaming-output"></div>
   `;
   applyAISummaryFontSize(body);
+  bindAISummaryCopyButton();
 
   const outputEl = body.querySelector('.ai-streaming-output');
-  outputEl.textContent = cache.text;
+  renderAISummaryOutput(outputEl, cache.text);
 
   $('ai-regenerate-btn').addEventListener('click', () => {
     clearSummaryCache(fileId, period, mode);
     streamAISummary(state.ai.currentContent || prepareContentForSummary(mode), mode, true);
+  });
+}
+
+function bindAISummaryCopyButton() {
+  const btn = $('ai-copy-summary-btn');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    const text = state.ai.streamingText || '';
+    if (!text.trim()) {
+      showToast('暂无可复制的AI总结', 'error');
+      return;
+    }
+    copyTextToClipboard(text).then(
+      () => showToast('AI总结已复制', 'success'),
+      () => showToast('复制失败，请检查浏览器剪贴板权限', 'error')
+    );
   });
 }
 
@@ -1857,6 +1977,12 @@ function loadAISettings() {
     try {
       const parsed = JSON.parse(saved);
       Object.assign(state.ai, parsed);
+      if (!Array.isArray(state.ai.models) || !state.ai.models.length) {
+        state.ai.models = [...DEFAULT_AI_MODELS];
+      }
+      if (!state.ai.model || !state.ai.models.includes(state.ai.model)) {
+        state.ai.model = state.ai.models[0] || DEFAULT_AI_MODELS[0];
+      }
     } catch (e) {
       console.warn('Failed to load AI settings:', e);
     }
@@ -1869,6 +1995,14 @@ function renderAISummary() {
     body.innerHTML = '<div class="empty-hint">请从正文内容页点击"总结全文"或"总结选中"</div>';
   }
   applyAISummaryFontSize(body);
+  setupContentWheelZones($('tab-aisummary'));
+  refreshAISummaryHighlight();
+}
+
+function refreshAISummaryHighlight() {
+  if (state.activeTab !== 'aisummary' || !state.ai.streamingText) return;
+  const outputEl = $('ai-body')?.querySelector('.ai-streaming-output');
+  renderAISummaryOutput(outputEl, state.ai.streamingText);
 }
 
 // ═══════════════════════════════════════════════════════
@@ -2045,12 +2179,14 @@ function init() {
     renderKeywords();
   });
   $('kw-highlight').addEventListener('change', () => {
-    state.cv.highlightCount = parseInt($('kw-highlight').value, 10) || 1;
+    state.cv.highlightCount = clamp(parseInt($('kw-highlight').value, 10) || 0, 0, 50);
     renderContent();
+    refreshAISummaryHighlight();
   });
   $('kw-decay').addEventListener('change', () => {
     state.cv.highlightDecay = parseInt($('kw-decay').value, 10) || 0;
     renderContent();
+    refreshAISummaryHighlight();
   });
 
   // Composite dropdown cascade
@@ -2141,7 +2277,7 @@ function init() {
     if (modelsText) {
       state.ai.models = modelsText.split(/[,\n]+/).map(m => m.trim()).filter(Boolean);
     } else {
-      state.ai.models = ['glm-5阿里云特价', 'gpt-4o', 'gpt-4o-mini', 'claude-3-5-sonnet'];
+      state.ai.models = [...DEFAULT_AI_MODELS];
     }
     state.ai.maxTokens = parseInt($('ai-max-tokens').value, 10) || 2048;
     state.ai.timeout = parseInt($('ai-timeout').value, 10) || 60000;

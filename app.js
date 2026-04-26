@@ -734,6 +734,12 @@ function toggleFileSelection(id, checked) {
   allCb.checked = n > 0 && state.selected.size === n;
   allCb.indeterminate = state.selected.size > 0 && state.selected.size < n;
 
+  // If only one file selected, auto-select it in wc-file dropdown
+  if (state.selected.size === 1) {
+    const singleId = [...state.selected][0];
+    state.wc.fileId = singleId;
+  }
+
   updateAllSelectors();
   renderAnalysis();
 }
@@ -1008,7 +1014,7 @@ function setupContentWheelZones(root = $('tab-content')) {
   });
 
   bindWheel(highlightZone, 'highlight', delta => {
-    const next = clamp(state.cv.highlightCount + (delta > 0 ? 1 : -1), 1, 50);
+    const next = clamp(state.cv.highlightCount + (delta > 0 ? 1 : -1), 0, 50);
     if (next !== state.cv.highlightCount) {
       state.cv.highlightCount = next;
       $('kw-highlight').value = String(next);
@@ -1485,6 +1491,10 @@ async function handleFiles(files) {
   }
 
   if (loaded) {
+    // If only one file loaded, auto-select it in wc-file dropdown
+    if (state.selected.size === 1) {
+      state.wc.fileId = [...state.selected][0];
+    }
     renderFileList();
     updateAllSelectors();
     renderAnalysis();
@@ -1498,9 +1508,12 @@ async function handleFiles(files) {
 function init() {
   hideLoading();
 
-  // ── Highlight dropdown (1-50) ──────────────────────
+  // ── Default scale: day ─────────────────────────────
+  setActiveScale('day');
+
+  // ── Highlight dropdown (0-50) ──────────────────────
   const kwHighlight = $('kw-highlight');
-  for (let i = 1; i <= 50; i++) {
+  for (let i = 0; i <= 50; i++) {
     const opt = document.createElement('option');
     opt.value = String(i);
     opt.textContent = String(i);
@@ -1527,20 +1540,16 @@ function init() {
   }
   kwMinCount.value = String(state.kw.minCount);
 
-  // ── Theme toggle ──────────────────────────────────
-  const themeBtn  = $('theme-toggle');
-  const moonIcon  = themeBtn.querySelector('.icon-moon');
-  const sunIcon   = themeBtn.querySelector('.icon-sun');
-  const saved     = localStorage.getItem('theme') || 'light';
+  // ── Theme select ──────────────────────────────────
+  const themeSelect = $('theme-select');
+  const saved = localStorage.getItem('theme') || 'light';
   document.documentElement.dataset.theme = saved;
-  if (saved === 'dark') { moonIcon.style.display = 'none'; sunIcon.style.display = ''; }
+  if ([...themeSelect.options].some(o => o.value === saved)) themeSelect.value = saved;
 
-  themeBtn.addEventListener('click', () => {
-    const isDark = document.documentElement.dataset.theme === 'dark';
-    document.documentElement.dataset.theme = isDark ? 'light' : 'dark';
-    localStorage.setItem('theme', isDark ? 'light' : 'dark');
-    moonIcon.style.display = isDark ? '' : 'none';
-    sunIcon.style.display  = isDark ? 'none' : '';
+  themeSelect.addEventListener('change', () => {
+    const theme = themeSelect.value;
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('theme', theme);
   });
 
   // ── Scale checkboxes ──────────────────────────────

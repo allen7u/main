@@ -419,22 +419,245 @@ function getHighlightKeywords(session, scale, period, count) {
   return kws.map(k => k.word);
 }
 
+function getKeywordMarkHtml(keywordHtml, index, decayPercent) {
+  const decayFactor = (100 - decayPercent) / 100;
+  const baseAlpha = 0.85;
+  const alpha = baseAlpha * Math.pow(decayFactor, index);
+  const style = `background: rgba(255, 235, 150, ${alpha.toFixed(2)}); border-radius: 2px; padding: 0 1px;`;
+  return `<mark style="${style}">${keywordHtml}</mark>`;
+}
+
 function applyKeywordHighlight(text, keywords, decayPercent) {
   if (!keywords.length || !text) return escHtml(text);
   const escaped = escHtml(text);
-  const decayFactor = (100 - decayPercent) / 100;
-  const baseAlpha = 0.85;
   let result = escaped;
   for (let i = 0; i < keywords.length; i++) {
     const kw = keywords[i];
     const escapedKw = escHtml(kw);
     if (!escapedKw) continue;
-    const alpha = baseAlpha * Math.pow(decayFactor, i);
-    const style = `background: rgba(255, 235, 150, ${alpha.toFixed(2)}); border-radius: 2px; padding: 0 1px;`;
-    const mark = `<mark style="${style}">${escapedKw}</mark>`;
+    const mark = getKeywordMarkHtml(escapedKw, i, decayPercent);
     result = result.split(escapedKw).join(mark);
   }
   return result;
+}
+
+function applyKeywordHighlightToHtml(html, keywords, decayPercent) {
+  if (!keywords.length || !html) return html;
+
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+  const textNodes = [];
+  let node = walker.nextNode();
+  while (node) {
+    const parentTag = node.parentElement?.tagName?.toLowerCase();
+    if (!['code', 'pre', 'script', 'style', 'mark'].includes(parentTag)) {
+      textNodes.push(node);
+    }
+    node = walker.nextNode();
+  }
+
+  for (const textNode of textNodes) {
+    let result = escHtml(textNode.nodeValue);
+    let changed = false;
+    for (let i = 0; i < keywords.length; i++) {
+      const escapedKw = escHtml(keywords[i]);
+      if (!escapedKw || !result.includes(escapedKw)) continue;
+      result = result.split(escapedKw).join(getKeywordMarkHtml(escapedKw, i, decayPercent));
+      changed = true;
+    }
+    if (!changed) continue;
+
+    const replacement = document.createElement('template');
+    replacement.innerHTML = result;
+    textNode.replaceWith(replacement.content);
+  }
+
+  return template.innerHTML;
+}
+
+function sanitizeMarkdownUrl(url) {
+  const trimmed = String(url || '').trim();
+  if (/^(https?:|mailto:|#)/i.test(trimmed)) return trimmed;
+  return '';
+}
+
+function renderMarkdownInline(text) {
+  const codeTokens = [];
+  const linkTokens = [];
+  const tokenPrefix = '\u0000CODE';
+  const linkTokenPrefix = '\u0000LINK';
+  let source = String(text || '').replace(/`([^`\n]+)`/g, (_, code) => {
+    const token = `${tokenPrefix}${codeTokens.length}\u0000`;
+    codeTokens.push(`<code>${escHtml(code)}</code>`);
+    return token;
+  });
+
+  source = escHtml(source);
+  source = source.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
+    const safeUrl = sanitizeMarkdownUrl(url);
+    if (!safeUrl) return label;
+    const token = `${linkTokenPrefix}${linkTokens.length}\u0000`;
+    linkTokens.push(`<a href="${escAttr(safeUrl)}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+    return token;
+  });
+  source = source.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  source = source.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
+  source = source.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+  source = source.replace(/_([^_\n]+)_/g, '<em>$1</em>');
+  source = source.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+
+  linkTokens.forEach((html, index) => {
+    source = source.split(`${linkTokenPrefix}${index}\u0000`).join(html);
+  });
+  codeTokens.forEach((html, index) => {
+    source = source.split(`${tokenPrefix}${index}\u0000`).join(html);
+  });
+  return source;
+}
+
+function splitMarkdownTableRow(line) {
+  const trimmed = String(line || '').trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map(cell => cell.trim());
+}
+
+function isMarkdownTableSeparator(line) {
+  const cells = splitMarkdownTableRow(line);
+  return cells.length > 1 && cells.every(cell => /^:?-{3,}:?$/.test(cell));
+}
+
+function renderMarkdownBlocks(lines, start, end) {
+  let html = '';
+  let i = start;
+
+  while (i < end) {
+    const line = lines[i];
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,6})\s+(.+)$/);
+    if (heading) {
+      const level = heading[1].length;
+      html += `<h${level}>${renderMarkdownInline(heading[2].trim())}</h${level}>`;
+      i++;
+      continue;
+    }
+
+    if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+      html += '<hr>';
+      i++;
+      continue;
+    }
+
+    if (/^\s*>\s?/.test(line)) {
+      const quoteLines = [];
+      while (i < end && /^\s*>\s?/.test(lines[i])) {
+        quoteLines.push(lines[i].replace(/^\s*>\s?/, ''));
+        i++;
+      }
+      html += `<blockquote>${renderMarkdownBlocks(quoteLines, 0, quoteLines.length)}</blockquote>`;
+      continue;
+    }
+
+    if (line.includes('|') && i + 1 < end && isMarkdownTableSeparator(lines[i + 1])) {
+      const headers = splitMarkdownTableRow(line);
+      const aligns = splitMarkdownTableRow(lines[i + 1]).map(cell => {
+        if (/^:-+:$/.test(cell)) return 'center';
+        if (/^-+:$/.test(cell)) return 'right';
+        if (/^:-+$/.test(cell)) return 'left';
+        return '';
+      });
+
+      i += 2;
+      const rows = [];
+      while (i < end && lines[i].includes('|') && lines[i].trim()) {
+        rows.push(splitMarkdownTableRow(lines[i]));
+        i++;
+      }
+
+      html += '<div class="ai-table-wrap"><table><thead><tr>';
+      headers.forEach((header, index) => {
+        const align = aligns[index] ? ` style="text-align:${aligns[index]}"` : '';
+        html += `<th${align}>${renderMarkdownInline(header)}</th>`;
+      });
+      html += '</tr></thead><tbody>';
+      rows.forEach(row => {
+        html += '<tr>';
+        headers.forEach((_, index) => {
+          const align = aligns[index] ? ` style="text-align:${aligns[index]}"` : '';
+          html += `<td${align}>${renderMarkdownInline(row[index] || '')}</td>`;
+        });
+        html += '</tr>';
+      });
+      html += '</tbody></table></div>';
+      continue;
+    }
+
+    const listMatch = line.match(/^(\s*)([-+*]|\d+\.)\s+(.+)$/);
+    if (listMatch) {
+      const ordered = /\d+\./.test(listMatch[2]);
+      const tag = ordered ? 'ol' : 'ul';
+      html += `<${tag}>`;
+      while (i < end) {
+        const item = lines[i].match(/^(\s*)([-+*]|\d+\.)\s+(.+)$/);
+        if (!item || /\d+\./.test(item[2]) !== ordered) break;
+        html += `<li>${renderMarkdownInline(item[3].trim())}</li>`;
+        i++;
+      }
+      html += `</${tag}>`;
+      continue;
+    }
+
+    const paragraph = [];
+    while (i < end && lines[i].trim()) {
+      if (
+        paragraph.length &&
+        (/^(#{1,6})\s+/.test(lines[i]) ||
+          /^\s*>\s?/.test(lines[i]) ||
+          /^(\s*)([-+*]|\d+\.)\s+/.test(lines[i]) ||
+          /^\s*([-*_])(?:\s*\1){2,}\s*$/.test(lines[i]))
+      ) {
+        break;
+      }
+      paragraph.push(lines[i]);
+      i++;
+    }
+    html += `<p>${paragraph.map(renderMarkdownInline).join('<br>')}</p>`;
+  }
+
+  return html;
+}
+
+function renderMarkdown(text) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  let html = '';
+  let blockStart = 0;
+  let i = 0;
+
+  while (i < lines.length) {
+    const fence = lines[i].match(/^```([\w-]*)\s*$/);
+    if (!fence) {
+      i++;
+      continue;
+    }
+
+    html += renderMarkdownBlocks(lines, blockStart, i);
+    const lang = fence[1] ? ` class="language-${escAttr(fence[1])}"` : '';
+    i++;
+    const codeLines = [];
+    while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+      codeLines.push(lines[i]);
+      i++;
+    }
+    if (i < lines.length) i++;
+    html += `<pre><code${lang}>${escHtml(codeLines.join('\n'))}</code></pre>`;
+    blockStart = i;
+  }
+
+  html += renderMarkdownBlocks(lines, blockStart, lines.length);
+  return html || '';
 }
 
 function getAISummaryHighlightKeywords() {
@@ -449,9 +672,10 @@ function getAISummaryHighlightKeywords() {
 function renderAISummaryOutput(outputEl, text) {
   if (!outputEl) return;
   const keywords = getAISummaryHighlightKeywords();
+  const markdownHtml = renderMarkdown(text);
   outputEl.innerHTML = keywords.length
-    ? applyKeywordHighlight(text, keywords, state.cv.highlightDecay)
-    : escHtml(text);
+    ? applyKeywordHighlightToHtml(markdownHtml, keywords, state.cv.highlightDecay)
+    : markdownHtml;
 }
 
 function getMaxMessageCount(session, scale) {
@@ -543,7 +767,7 @@ const state = {
     fileId: null,
     scale: null,
     period: null,
-    fontSize: 12,
+    fontSize: 14,
     highlightCount: 4,    // number of keywords to highlight (1-50)
     highlightDecay: 30,   // decay percentage (0-100)
     wheelCommitTimers: { period: null, font: null, highlight: null, decay: null },
@@ -806,6 +1030,10 @@ function escHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function escAttr(str) {
+  return escHtml(str).replace(/'/g, '&#39;');
+}
+
 // ═══════════════════════════════════════════════════════
 //  Selectors Update
 // ═══════════════════════════════════════════════════════
@@ -997,7 +1225,7 @@ function getCvPeriodKeys(fileId = state.cv.fileId, scale = state.cv.scale || get
 
 function applyContentFontSize(target = $('cv-body')) {
   if (!target) return;
-  const base = clamp(Number(state.cv.fontSize) || 12, 10, 22);
+  const base = clamp(Number(state.cv.fontSize) || 14, 10, 22);
   target.style.setProperty('--cv-font-size', `${base}px`);
   target.style.setProperty('--cv-time-font-size', `${Math.max(10, base - 1)}px`);
 }
@@ -1663,7 +1891,7 @@ function prepareContentForSummary(mode = 'all') {
 
 function applyAISummaryFontSize(target = $('ai-body')) {
   if (!target) return;
-  const base = clamp(Number(state.cv.fontSize) || 12, 10, 22);
+  const base = clamp(Number(state.cv.fontSize) || 14, 10, 22);
   target.style.setProperty('--ai-font-size', `${base}px`);
 }
 
@@ -1673,6 +1901,24 @@ function formatElapsedTime(ms) {
   const minutes = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${minutes}分${secs}秒`;
+}
+
+function setAISummaryControls({ context = null, info = '', status = '', showCopies = false, showRegenerate = false } = {}) {
+  const contextInfo = $('ai-context-info');
+  const runInfo = $('ai-run-info');
+  const copyBtn = $('ai-copy-summary-btn');
+  const copyRenderedBtn = $('ai-copy-rendered-btn');
+  const regenerateBtn = $('ai-regenerate-btn');
+
+  if (contextInfo && context !== null) contextInfo.innerHTML = context;
+  if (runInfo) {
+    runInfo.textContent = info || status || '';
+    runInfo.classList.toggle('ai-status-active', status === 'active');
+    runInfo.classList.toggle('ai-status-error', status === 'error');
+  }
+  if (copyBtn) copyBtn.hidden = !showCopies;
+  if (copyRenderedBtn) copyRenderedBtn.hidden = !showCopies;
+  if (regenerateBtn) regenerateBtn.hidden = !showRegenerate;
 }
 
 function stopStreamingTimer() {
@@ -1697,6 +1943,7 @@ async function streamAISummary(content, mode, forceRegenerate = false) {
 
   const fileId = state.cv.fileId;
   const period = state.cv.period;
+  state.ai.currentContent = content;
 
   // Check cache
   const cache = getSummaryCache(fileId, period, mode);
@@ -1710,43 +1957,34 @@ async function streamAISummary(content, mode, forceRegenerate = false) {
   state.ai.isStreaming = true;
   state.ai.summarySource = mode;
   state.ai.streamingText = '';
-  state.ai.currentContent = content;
   state.ai.streamingStartTime = Date.now();
 
   const body = $('ai-body');
-  const contextInfo = $('ai-context-info');
 
-  body.innerHTML = `
-    <div class="ai-streaming-header">
-      <span class="ai-streaming-status">正在连接...</span>
-      <div class="ai-header-actions">
-        <button id="ai-copy-summary-btn" class="secondary-btn-sm" title="复制AI总结到剪切板">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-          </svg>
-          复制
-        </button>
-        <span class="ai-streaming-timer" id="ai-timer">0秒</span>
-      </div>
-    </div>
-    <div class="ai-streaming-output"></div>
-  `;
+  body.innerHTML = '<div class="ai-streaming-output"></div>';
   applyAISummaryFontSize(body);
-  bindAISummaryCopyButton();
 
   const outputEl = body.querySelector('.ai-streaming-output');
-  const statusEl = body.querySelector('.ai-streaming-status');
-  const timerEl = $('ai-timer');
 
   const session = state.sessions.find(s => s.id === fileId);
-  contextInfo.innerHTML = `来源：<span>${mode === 'selected' ? '选中文本' : '全部消息'}</span> · 文件：<span>${escHtml(session?.nickname || session?.filename || '未知')}</span> · 时间段：<span>${escHtml(period || '未知')}</span>`;
+  const contextHtml = `来源：<span>${mode === 'selected' ? '选中文本' : '全部消息'}</span> · 文件：<span>${escHtml(session?.nickname || session?.filename || '未知')}</span> · 时间段：<span>${escHtml(period || '未知')}</span>`;
+  setAISummaryControls({
+    context: contextHtml,
+    info: '正在连接...',
+    status: 'active',
+    showCopies: true,
+    showRegenerate: false,
+  });
 
   // Start timer
   state.ai.timerInterval = setInterval(() => {
     if (state.ai.streamingStartTime) {
       const elapsed = Date.now() - state.ai.streamingStartTime;
-      timerEl.textContent = formatElapsedTime(elapsed);
+      setAISummaryControls({
+        info: firstTokenReceived ? `正在生成... · ${formatElapsedTime(elapsed)}` : `正在连接... · ${formatElapsedTime(elapsed)}`,
+        status: 'active',
+        showCopies: true,
+      });
     }
   }, 500);
 
@@ -1760,8 +1998,7 @@ async function streamAISummary(content, mode, forceRegenerate = false) {
     if (!firstTokenReceived && state.ai.isStreaming) {
       stopStreamingTimer();
       state.ai.isStreaming = false;
-      statusEl.textContent = '超时';
-      statusEl.classList.add('ai-status-error');
+      setAISummaryControls({ info: '超时', status: 'error', showCopies: true });
       outputEl.innerHTML = `<span class="ai-error">等待首个响应超时（${timeoutMs / 1000}秒），请检查网络或API状态</span>`;
       showToast('请求超时', 'error');
     }
@@ -1788,8 +2025,7 @@ async function streamAISummary(content, mode, forceRegenerate = false) {
       stopStreamingTimer();
       state.ai.isStreaming = false;
       const errorText = await response.text();
-      statusEl.textContent = '失败';
-      statusEl.classList.add('ai-status-error');
+      setAISummaryControls({ info: '失败', status: 'error', showCopies: true });
       outputEl.innerHTML = `<span class="ai-error">API错误 ${response.status}: ${escHtml(errorText)}</span>`;
       showToast(`生成失败: API错误 ${response.status}`, 'error');
       return;
@@ -1818,8 +2054,7 @@ async function streamAISummary(content, mode, forceRegenerate = false) {
             if (!firstTokenReceived) {
               firstTokenReceived = true;
               clearTimeout(timeoutId);
-              statusEl.textContent = '正在生成...';
-              statusEl.classList.add('ai-status-active');
+              setAISummaryControls({ info: '正在生成...', status: 'active', showCopies: true });
               outputEl.innerHTML = '';
             }
             state.ai.streamingText += deltaContent;
@@ -1832,6 +2067,7 @@ async function streamAISummary(content, mode, forceRegenerate = false) {
     }
 
     clearTimeout(timeoutId);
+    const elapsed = Date.now() - state.ai.streamingStartTime;
     stopStreamingTimer();
     state.ai.isStreaming = false;
 
@@ -1841,7 +2077,6 @@ async function streamAISummary(content, mode, forceRegenerate = false) {
     }
 
     // Update display with regenerate option
-    const elapsed = Date.now() - state.ai.streamingStartTime;
     renderCachedSummary({
       text: state.ai.streamingText,
       timestamp: Date.now(),
@@ -1854,8 +2089,7 @@ async function streamAISummary(content, mode, forceRegenerate = false) {
     clearTimeout(timeoutId);
     stopStreamingTimer();
     state.ai.isStreaming = false;
-    statusEl.textContent = '失败';
-    statusEl.classList.add('ai-status-error');
+    setAISummaryControls({ info: '失败', status: 'error', showCopies: true });
     outputEl.innerHTML = `<span class="ai-error">生成失败: ${escHtml(err.message)}</span>`;
     showToast(`生成失败: ${err.message}`, 'error');
   }
@@ -1872,39 +2106,21 @@ function renderCachedSummary(cache, elapsedMs = null) {
     cacheAge < 3600000 ? `${Math.floor(cacheAge / 60000)}分钟前` :
     `${Math.floor(cacheAge / 3600000)}小时前`;
 
-  body.innerHTML = `
-    <div class="ai-result-header">
-      <span class="ai-cache-info">已缓存 (${cacheAgeText} · ${escHtml(cache.model)})</span>
-      <div class="ai-header-actions">
-        <button id="ai-copy-summary-btn" class="secondary-btn-sm" title="复制AI总结到剪切板">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-          </svg>
-          复制
-        </button>
-        <button id="ai-regenerate-btn" class="secondary-btn-sm" title="重新生成总结">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
-            <path d="M23 4v6h-6"/>
-            <path d="M1 20v-6h6"/>
-            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
-          </svg>
-          重新生成
-        </button>
-      </div>
-    </div>
-    <div class="ai-streaming-output"></div>
-  `;
+  const session = state.sessions.find(s => s.id === fileId);
+  const contextHtml = `来源：<span>${mode === 'selected' ? '选中文本' : '全部消息'}</span> · 文件：<span>${escHtml(session?.nickname || session?.filename || '未知')}</span> · 时间段：<span>${escHtml(period || '未知')}</span>`;
+  const elapsedText = elapsedMs !== null ? ` · 用时 ${formatElapsedTime(elapsedMs)}` : '';
+  setAISummaryControls({
+    context: contextHtml,
+    info: `已缓存 (${cacheAgeText} · ${cache.model || '未知模型'}${elapsedText})`,
+    showCopies: true,
+    showRegenerate: true,
+  });
+
+  body.innerHTML = '<div class="ai-streaming-output"></div>';
   applyAISummaryFontSize(body);
-  bindAISummaryCopyButton();
 
   const outputEl = body.querySelector('.ai-streaming-output');
   renderAISummaryOutput(outputEl, cache.text);
-
-  $('ai-regenerate-btn').addEventListener('click', () => {
-    clearSummaryCache(fileId, period, mode);
-    streamAISummary(state.ai.currentContent || prepareContentForSummary(mode), mode, true);
-  });
 }
 
 function bindAISummaryCopyButton() {
@@ -1920,6 +2136,52 @@ function bindAISummaryCopyButton() {
       () => showToast('AI总结已复制', 'success'),
       () => showToast('复制失败，请检查浏览器剪贴板权限', 'error')
     );
+  });
+}
+
+function bindAISummaryRenderedCopyButton() {
+  const btn = $('ai-copy-rendered-btn');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    const outputEl = $('ai-body')?.querySelector('.ai-streaming-output');
+    if (!outputEl || !outputEl.textContent.trim()) {
+      showToast('暂无可复制的渲染内容', 'error');
+      return;
+    }
+
+    const html = outputEl.innerHTML;
+    const text = outputEl.innerText || outputEl.textContent || '';
+    if (navigator.clipboard?.write && window.ClipboardItem) {
+      const item = new ClipboardItem({
+        'text/html': new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob([text], { type: 'text/plain' }),
+      });
+      navigator.clipboard.write([item]).then(
+        () => showToast('渲染内容已复制', 'success'),
+        () => copyTextToClipboard(text).then(
+          () => showToast('渲染文本已复制', 'success'),
+          () => showToast('复制失败，请检查浏览器剪贴板权限', 'error')
+        )
+      );
+      return;
+    }
+
+    copyTextToClipboard(text).then(
+      () => showToast('渲染文本已复制', 'success'),
+      () => showToast('复制失败，请检查浏览器剪贴板权限', 'error')
+    );
+  });
+}
+
+function bindAISummaryRegenerateButton() {
+  const btn = $('ai-regenerate-btn');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    const fileId = state.cv.fileId;
+    const period = state.cv.period;
+    const mode = state.ai.summarySource;
+    clearSummaryCache(fileId, period, mode);
+    streamAISummary(state.ai.currentContent || prepareContentForSummary(mode), mode, true);
   });
 }
 
@@ -1993,6 +2255,12 @@ function renderAISummary() {
   const body = $('ai-body');
   if (!state.ai.streamingText && !state.ai.isStreaming) {
     body.innerHTML = '<div class="empty-hint">请从正文内容页点击"总结全文"或"总结选中"</div>';
+    setAISummaryControls({
+      context: '',
+      info: '',
+      showCopies: false,
+      showRegenerate: false,
+    });
   }
   applyAISummaryFontSize(body);
   setupContentWheelZones($('tab-aisummary'));
@@ -2256,6 +2524,7 @@ function init() {
     $('ai-api-key').value = state.ai.apiKey;
     $('ai-custom-prompt').value = state.ai.customPrompt || getDefaultSummaryPrompt();
     $('ai-models-list').value = (state.ai.models || []).join('\n');
+    $('ai-temperature').value = String(state.ai.temperature);
     $('ai-max-tokens').value = String(state.ai.maxTokens || 2048);
     $('ai-timeout').value = String(state.ai.timeout || 60000);
   });
@@ -2279,6 +2548,7 @@ function init() {
     } else {
       state.ai.models = [...DEFAULT_AI_MODELS];
     }
+    state.ai.temperature = $('ai-temperature').value;
     state.ai.maxTokens = parseInt($('ai-max-tokens').value, 10) || 2048;
     state.ai.timeout = parseInt($('ai-timeout').value, 10) || 60000;
     saveAISettings();
@@ -2292,10 +2562,9 @@ function init() {
     saveAISettings();
   });
 
-  $('ai-temperature').addEventListener('change', () => {
-    state.ai.temperature = $('ai-temperature').value;
-    saveAISettings();
-  });
+  bindAISummaryCopyButton();
+  bindAISummaryRenderedCopyButton();
+  bindAISummaryRegenerateButton();
 
   loadAISettings();
   updateModelDropdown();

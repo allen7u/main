@@ -214,15 +214,32 @@
               <option value="Doubao-Seed-Code特价">Doubao-Seed-Code特价</option>
             </select>
           </label>
-          <label class="ctrl-lbl">温度
-            <select id="ai-temperature">
-              <option value="0.3">0.3 (严谨)</option>
-              <option value="0.5">0.5 (平衡)</option>
-              <option value="0.7" selected>0.7 (适中)</option>
-              <option value="0.9">0.9 (创意)</option>
-              <option value="1.0">1.0 (随机)</option>
-            </select>
-          </label>
+          <div id="ai-context-info" class="ai-context-info"></div>
+          <span id="ai-run-info" class="ai-run-info"></span>
+          <div class="ai-control-actions">
+            <button id="ai-copy-summary-btn" class="secondary-btn-sm" title="复制大模型原始输出" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+              复制原文
+            </button>
+            <button id="ai-copy-rendered-btn" class="secondary-btn-sm" title="复制渲染后的内容" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+              复制渲染
+            </button>
+            <button id="ai-regenerate-btn" class="secondary-btn-sm" title="重新生成总结" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+                <path d="M23 4v6h-6"/>
+                <path d="M1 20v-6h6"/>
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+              </svg>
+              重新生成
+            </button>
+          </div>
           <button id="ai-settings-btn" class="secondary-btn-sm" title="配置API设置">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
               <circle cx="12" cy="12" r="3"/>
@@ -231,7 +248,6 @@
             设置
           </button>
         </div>
-        <div id="ai-context-info" class="ai-context-info"></div>
         <div class="cv-wheel-zone cv-wheel-zone-highlight" data-wheel-zone="highlight" title="滚轮调整高亮数量"><span class="zone-label">多少</span></div>
         <div class="cv-wheel-zone cv-wheel-zone-decay" data-wheel-zone="decay" title="滚轮调整衰减幅度"><span class="zone-label">衰减</span></div>
         <div class="cv-wheel-zone cv-wheel-zone-font" data-wheel-zone="font" title="滚轮调整字号"><span class="zone-label">大小</span></div>
@@ -274,6 +290,16 @@
           <span>可用模型列表</span>
           <textarea id="ai-models-list" rows="3" placeholder="每行一个模型名称，或用逗号分隔"></textarea>
           <div class="modal-field-hint"><small>示例：gpt-5.4, glm-5阿里云特价, qwen3.6-plus阿里云特价</small></div>
+        </label>
+        <label class="modal-field">
+          <span>温度</span>
+          <select id="ai-temperature">
+            <option value="0.3">0.3 (严谨)</option>
+            <option value="0.5">0.5 (平衡)</option>
+            <option value="0.7" selected>0.7 (适中)</option>
+            <option value="0.9">0.9 (创意)</option>
+            <option value="1.0">1.0 (随机)</option>
+          </select>
         </label>
         <label class="modal-field">
           <span>自定义提示词</span>

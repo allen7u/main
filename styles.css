@@ -345,6 +345,56 @@ a { color: var(--primary); }
 }
 .ctrl-lbl select:focus { outline: none; border-color: var(--primary); }
 
+.ai-controls {
+  flex-wrap: nowrap;
+  gap: 8px;
+  padding-block: 8px;
+}
+.ai-controls .ctrl-lbl {
+  min-width: 0;
+  flex-shrink: 0;
+}
+.ai-controls #ai-model {
+  width: clamp(180px, 28vw, 360px);
+  max-width: 100%;
+}
+.ai-context-info {
+  flex: 1 1 auto;
+  min-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.ai-context-info span {
+  color: var(--text);
+  font-weight: 600;
+}
+.ai-run-info {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.ai-run-info.ai-status-active {
+  color: var(--primary);
+}
+.ai-run-info.ai-status-error {
+  color: var(--danger);
+}
+.ai-control-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
 /* Buttons inside controls */
 .primary-btn {
   padding: 6px 14px;
@@ -603,8 +653,8 @@ a { color: var(--primary); }
 }
 .cv-stats span { font-weight: 500; color: var(--text); }
 .content-pane {
-  --cv-font-size: 12px;
-  --cv-time-font-size: 11px;
+  --cv-font-size: 14px;
+  --cv-time-font-size: 13px;
   padding: 12px 18px;
 }
 .cv-wheel-zone {
@@ -824,29 +874,90 @@ a { color: var(--primary); }
   opacity: 0.5;
   cursor: not-allowed;
 }
-.ai-context-info {
-  padding: 6px 16px;
-  background: var(--surface2);
-  border-bottom: 1px solid var(--border);
-  font-size: 11px;
-  color: var(--text-muted);
-  flex-shrink: 0;
-  display: flex;
-  gap: 12px;
-}
-.ai-context-info span {
-  font-weight: 500;
-  color: var(--text);
-}
 .ai-output-pane {
-  --ai-font-size: 12px;
+  --ai-font-size: 14px;
   padding: 16px 20px;
   font-size: var(--ai-font-size);
   line-height: 1.6;
 }
 .ai-streaming-output {
-  white-space: pre-wrap;
+  white-space: normal;
   word-break: break-word;
+}
+.ai-streaming-output > * + * {
+  margin-top: 0.65em;
+}
+.ai-streaming-output h1,
+.ai-streaming-output h2,
+.ai-streaming-output h3,
+.ai-streaming-output h4,
+.ai-streaming-output h5,
+.ai-streaming-output h6 {
+  line-height: 1.35;
+  font-weight: 700;
+  color: var(--text);
+}
+.ai-streaming-output h1 { font-size: 1.35em; }
+.ai-streaming-output h2 { font-size: 1.24em; }
+.ai-streaming-output h3 { font-size: 1.14em; }
+.ai-streaming-output h4,
+.ai-streaming-output h5,
+.ai-streaming-output h6 { font-size: 1.04em; }
+.ai-streaming-output ul,
+.ai-streaming-output ol {
+  padding-left: 1.55em;
+}
+.ai-streaming-output li + li {
+  margin-top: 0.25em;
+}
+.ai-streaming-output blockquote {
+  padding: 0.1em 0 0.1em 0.9em;
+  border-left: 3px solid var(--border);
+  color: var(--text-muted);
+}
+.ai-streaming-output .ai-table-wrap {
+  overflow-x: auto;
+}
+.ai-streaming-output table {
+  width: 100%;
+  min-width: 360px;
+  border-collapse: collapse;
+  font-size: 0.96em;
+}
+.ai-streaming-output th,
+.ai-streaming-output td {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  vertical-align: top;
+}
+.ai-streaming-output th {
+  background: var(--surface2);
+  font-weight: 700;
+}
+.ai-streaming-output pre {
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface2);
+  line-height: 1.5;
+}
+.ai-streaming-output code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+.ai-streaming-output :not(pre) > code {
+  padding: 0.08em 0.32em;
+  border-radius: 4px;
+  background: var(--surface2);
+}
+.ai-streaming-output hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.ai-streaming-output mark {
+  border-radius: 2px;
+  padding: 0 1px;
 }
 .ai-streaming-indicator {
   color: var(--text-muted);
@@ -983,7 +1094,8 @@ a { color: var(--primary); }
   margin-bottom: 4px;
 }
 .modal-field input,
-.modal-field textarea {
+.modal-field textarea,
+.modal-field select {
   width: 100%;
   padding: 8px 10px;
   border: 1px solid var(--border);
@@ -993,7 +1105,8 @@ a { color: var(--primary); }
   font-size: 13px;
 }
 .modal-field input:focus,
-.modal-field textarea:focus {
+.modal-field textarea:focus,
+.modal-field select:focus {
   outline: none;
   border-color: var(--primary);
 }

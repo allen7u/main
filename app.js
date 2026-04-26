@@ -423,14 +423,14 @@ function applyKeywordHighlight(text, keywords, decayPercent) {
   if (!keywords.length || !text) return escHtml(text);
   const escaped = escHtml(text);
   const decayFactor = (100 - decayPercent) / 100;
+  const baseAlpha = 0.85;
   let result = escaped;
   for (let i = 0; i < keywords.length; i++) {
     const kw = keywords[i];
     const escapedKw = escHtml(kw);
     if (!escapedKw) continue;
-    const brightness = Math.round(100 * Math.pow(decayFactor, i));
-    const alpha = 0.85 * Math.pow(decayFactor, i);
-    const style = `background: rgba(255, 235, 150, ${alpha.toFixed(2)}); filter: brightness(${brightness}%); border-radius: 2px; padding: 0 1px;`;
+    const alpha = baseAlpha * Math.pow(decayFactor, i);
+    const style = `background: rgba(255, 235, 150, ${alpha.toFixed(2)}); border-radius: 2px; padding: 0 1px;`;
     const mark = `<mark style="${style}">${escapedKw}</mark>`;
     result = result.split(escapedKw).join(mark);
   }
@@ -513,6 +513,17 @@ const state = {
     wheelAt: { period: 0, font: 0, highlight: 0, decay: 0 },
     wheelValueTimers: { period: null, font: null, highlight: null, decay: null },
     lazy: { token: 0, observer: null },
+    selectionText: null,  // Selected text for "总结选中"
+  },
+  ai: {
+    baseUrl: 'https://api.openclawcn.net',
+    apiKey: '',
+    model: 'glm-5阿里云特价',
+    temperature: 0.7,
+    customPrompt: '',
+    isStreaming: false,
+    streamingText: '',
+    summarySource: null,
   },
 };
 
@@ -662,6 +673,7 @@ function scrollPaneToTop(tab) {
     wordcount: 'wc-body',
     keywords: 'kw-body',
     content: 'cv-body',
+    aisummary: 'ai-body',
   };
   const paneBody = $(paneBodyMap[tab]);
   if (paneBody) paneBody.scrollTop = 0;
@@ -1045,6 +1057,7 @@ function renderAnalysis() {
     case 'wordcount': renderWordCount(); break;
     case 'keywords':  renderKeywords();  break;
     case 'content':   renderContent();   break;
+    case 'aisummary': renderAISummary(); break;
   }
 }
 
@@ -1462,6 +1475,216 @@ function copyContent() {
 }
 
 // ═══════════════════════════════════════════════════════
+//  AI Summary
+// ═══════════════════════════════════════════════════════
+function getDefaultSummaryPrompt() {
+  return `请对以下聊天记录内容进行总结分析，包括：
+1. 主要话题和讨论内容
+2. 参与者的主要观点
+3. 情绪和氛围特点
+4. 重要事件或时间节点
+
+聊天记录：
+{{content}}
+
+请用中文进行总结，简洁明了，突出关键信息。`;
+}
+
+function prepareContentForSummary(mode = 'all') {
+  const fileId = state.cv.fileId;
+  const scale = state.cv.scale || getFinestScale(activeScalesList());
+  const period = state.cv.period;
+  const session = state.sessions.find(s => s.id === fileId);
+
+  if (!session || !scale || !period) {
+    return null;
+  }
+
+  if (mode === 'selected') {
+    return state.cv.selectionText || null;
+  }
+
+  const msgs = getSortedMessages(session, scale, period);
+
+  const lines = msgs.map(m => {
+    const ts = m.time ? formatDateTime(m.time) : '';
+    const sender = m.senderRemark || m.senderNickname || m.senderWxid || '?';
+    const disp = getMsgDisplay(m);
+    return `[${ts}] ${sender}: ${disp}`;
+  });
+
+  const maxChars = 8000;
+  let content = lines.join('\n');
+  if (content.length > maxChars) {
+    content = content.slice(0, maxChars) + '\n...(内容过长已截断)';
+  }
+
+  return content;
+}
+
+function applyAISummaryFontSize(target = $('ai-body')) {
+  if (!target) return;
+  const base = clamp(Number(state.cv.fontSize) || 12, 10, 22);
+  target.style.setProperty('--ai-font-size', `${base}px`);
+}
+
+async function streamAISummary(content, mode) {
+  if (!content) {
+    showToast('没有可总结的内容', 'error');
+    return;
+  }
+
+  if (!state.ai.apiKey) {
+    showToast('请先配置API密钥', 'error');
+    $('ai-settings-modal').hidden = false;
+    return;
+  }
+
+  state.ai.isStreaming = true;
+  state.ai.summarySource = mode;
+  state.ai.streamingText = '';
+  state.ai.currentContent = content;
+
+  const body = $('ai-body');
+  const contextInfo = $('ai-context-info');
+
+  body.innerHTML = '<div class="ai-streaming-output"></div>';
+  applyAISummaryFontSize(body);
+
+  const outputEl = body.querySelector('.ai-streaming-output');
+  outputEl.innerHTML = '<span class="ai-streaming-indicator">正在生成总结...</span>';
+
+  const session = state.sessions.find(s => s.id === state.cv.fileId);
+  contextInfo.innerHTML = `来源：<span>${mode === 'selected' ? '选中文本' : '全部消息'}</span> · 文件：<span>${escHtml(session?.nickname || session?.filename || '未知')}</span> · 时间段：<span>${escHtml(state.cv.period || '未知')}</span>`;
+
+  const prompt = (state.ai.customPrompt || getDefaultSummaryPrompt()).replace('{{content}}', content);
+
+  try {
+    const response = await fetch(`${state.ai.baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${state.ai.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: state.ai.model,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: parseFloat(state.ai.temperature),
+        stream: true,
+      }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`API错误 ${response.status}: ${errorText}`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    outputEl.innerHTML = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      const chunk = decoder.decode(value, { stream: true });
+      const lines = chunk.split('\n');
+
+      for (const line of lines) {
+        if (!line.trim() || !line.startsWith('data:')) continue;
+
+        const data = line.slice(5).trim();
+        if (data === '[DONE]') continue;
+
+        try {
+          const parsed = JSON.parse(data);
+          const deltaContent = parsed.choices?.[0]?.delta?.content;
+          if (deltaContent) {
+            state.ai.streamingText += deltaContent;
+            outputEl.textContent = state.ai.streamingText;
+          }
+        } catch (parseErr) {
+          // Skip unparseable lines
+        }
+      }
+    }
+
+    state.ai.isStreaming = false;
+    showToast('总结完成', 'success');
+
+  } catch (err) {
+    state.ai.isStreaming = false;
+    outputEl.innerHTML = `<span class="ai-error">生成失败: ${escHtml(err.message)}</span>`;
+    showToast(`生成失败: ${err.message}`, 'error');
+  }
+}
+
+function navigateToAISummary(mode = 'all') {
+  const content = prepareContentForSummary(mode);
+
+  if (!content) {
+    showToast('请先选择文件和时间段', 'error');
+    return;
+  }
+
+  if (mode === 'selected' && !state.cv.selectionText) {
+    showToast('请先在正文区选择要总结的文本', 'error');
+    return;
+  }
+
+  activateTab('aisummary');
+  streamAISummary(content, mode);
+  scrollPaneToTop('aisummary');
+}
+
+function setupContentSelectionTracking() {
+  const cvBody = $('cv-body');
+
+  cvBody.addEventListener('mouseup', () => {
+    setTimeout(() => {
+      const selection = window.getSelection();
+      const selectedText = selection.toString().trim();
+      state.cv.selectionText = selectedText.length > 0 ? selectedText : null;
+
+      const summarySelectedBtn = $('cv-summary-selected-btn');
+      if (summarySelectedBtn) {
+        summarySelectedBtn.disabled = !state.cv.selectionText;
+      }
+    }, 10);
+  });
+}
+
+function saveAISettings() {
+  localStorage.setItem('ai_settings', JSON.stringify({
+    baseUrl: state.ai.baseUrl,
+    apiKey: state.ai.apiKey,
+    model: state.ai.model,
+    temperature: state.ai.temperature,
+    customPrompt: state.ai.customPrompt,
+  }));
+}
+
+function loadAISettings() {
+  const saved = localStorage.getItem('ai_settings');
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved);
+      Object.assign(state.ai, parsed);
+    } catch (e) {
+      console.warn('Failed to load AI settings:', e);
+    }
+  }
+}
+
+function renderAISummary() {
+  const body = $('ai-body');
+  if (!state.ai.streamingText && !state.ai.isStreaming) {
+    body.innerHTML = '<div class="empty-hint">请从正文内容页点击"总结全文"或"总结选中"</div>';
+  }
+  applyAISummaryFontSize(body);
+}
+
+// ═══════════════════════════════════════════════════════
 //  File Import
 // ═══════════════════════════════════════════════════════
 async function handleFiles(files) {
@@ -1697,6 +1920,51 @@ function init() {
     renderContent();
   });
   $('cv-copy-btn').addEventListener('click', copyContent);
+
+  // ── AI Summary controls ────────────────────────────────────
+  $('cv-summary-all-btn').addEventListener('click', () => navigateToAISummary('all'));
+  $('cv-summary-selected-btn').addEventListener('click', () => navigateToAISummary('selected'));
+
+  setupContentSelectionTracking();
+
+  $('ai-settings-btn').addEventListener('click', () => {
+    $('ai-settings-modal').hidden = false;
+    $('ai-base-url').value = state.ai.baseUrl;
+    $('ai-api-key').value = state.ai.apiKey;
+    $('ai-custom-prompt').value = state.ai.customPrompt;
+  });
+
+  $('ai-modal-close').addEventListener('click', () => {
+    $('ai-settings-modal').hidden = true;
+  });
+
+  $('ai-modal-cancel').addEventListener('click', () => {
+    $('ai-settings-modal').hidden = true;
+  });
+
+  $('ai-modal-save').addEventListener('click', () => {
+    state.ai.baseUrl = $('ai-base-url').value.trim() || 'https://api.openclawcn.net';
+    state.ai.apiKey = $('ai-api-key').value.trim();
+    state.ai.customPrompt = $('ai-custom-prompt').value.trim();
+    saveAISettings();
+    $('ai-settings-modal').hidden = true;
+    showToast('AI设置已保存', 'success');
+  });
+
+  $('ai-model').addEventListener('change', () => {
+    state.ai.model = $('ai-model').value;
+    saveAISettings();
+  });
+
+  $('ai-temperature').addEventListener('change', () => {
+    state.ai.temperature = $('ai-temperature').value;
+    saveAISettings();
+  });
+
+  loadAISettings();
+
+  $('ai-model').value = state.ai.model;
+  $('ai-temperature').value = String(state.ai.temperature);
 
   setupContentWheelZones();
 }

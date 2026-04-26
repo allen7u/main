@@ -859,6 +859,59 @@ a { color: var(--primary); }
   color: var(--danger);
 }
 
+.ai-streaming-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.ai-streaming-status {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.ai-streaming-status.ai-status-active {
+  color: var(--primary);
+}
+
+.ai-streaming-status.ai-status-error {
+  color: var(--danger);
+}
+
+.ai-streaming-timer {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  padding: 2px 8px;
+  background: var(--surface2);
+  border-radius: var(--radius);
+}
+
+.ai-result-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.ai-cache-info {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.ai-result-header .secondary-btn-sm {
+  flex-shrink: 0;
+}
+
 /* ───── Modal ───── */
 .modal-overlay {
   position: fixed;

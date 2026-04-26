@@ -256,12 +256,25 @@
           <input type="password" id="ai-api-key" placeholder="输入API密钥">
         </label>
         <label class="modal-field">
+          <span>可用模型列表</span>
+          <textarea id="ai-models-list" rows="3" placeholder="每行一个模型名称，或用逗号分隔"></textarea>
+          <div class="modal-field-hint"><small>示例：glm-5阿里云特价, gpt-4o, gpt-4o-mini</small></div>
+        </label>
+        <label class="modal-field">
           <span>自定义提示词</span>
           <textarea id="ai-custom-prompt" rows="4" placeholder="可选：自定义总结提示词，留空使用默认"></textarea>
+          <div class="modal-field-hint"><small>提示词变量：{{content}} 将被替换为聊天内容</small></div>
         </label>
-        <div class="modal-field-hint">
-          <small>提示词变量：{{content}} 将被替换为聊天内容</small>
-        </div>
+        <label class="modal-field">
+          <span>最大输出长度 (max_tokens)</span>
+          <input type="number" id="ai-max-tokens" value="2048" min="256" max="8192" step="256">
+          <div class="modal-field-hint"><small>默认 2048，建议范围 256-8192</small></div>
+        </label>
+        <label class="modal-field">
+          <span>请求超时时间（毫秒）</span>
+          <input type="number" id="ai-timeout" value="60000" min="10000" max="300000" step="10000">
+          <div class="modal-field-hint"><small>默认 60000（60秒），建议范围 10-300秒</small></div>
+        </label>
       </div>
       <div class="modal-footer">
         <button id="ai-modal-save" class="primary-btn">保存设置</button>

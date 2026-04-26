@@ -519,11 +519,17 @@ const state = {
     baseUrl: 'https://api.openclawcn.net',
     apiKey: '',
     model: 'glm-5阿里云特价',
+    models: ['glm-5阿里云特价', 'gpt-4o', 'gpt-4o-mini', 'claude-3-5-sonnet'],
     temperature: 0.7,
     customPrompt: '',
+    maxTokens: 2048,
+    timeout: 60000,
     isStreaming: false,
     streamingText: '',
     summarySource: null,
+    streamingStartTime: null,
+    timerInterval: null,
+    currentContent: null,
   },
 };
 
@@ -1490,6 +1496,55 @@ function getDefaultSummaryPrompt() {
 请用中文进行总结，简洁明了，突出关键信息。`;
 }
 
+function getSummaryCacheKey(fileId, period, mode) {
+  return `ai_summary_${fileId}_${period}_${mode}`;
+}
+
+function getSummaryCache(fileId, period, mode) {
+  const key = getSummaryCacheKey(fileId, period, mode);
+  const saved = localStorage.getItem(key);
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved);
+      if (parsed.text && parsed.timestamp) {
+        return parsed;
+      }
+    } catch (e) {
+      console.warn('Failed to load summary cache:', e);
+    }
+  }
+  return null;
+}
+
+function saveSummaryCache(fileId, period, mode, text) {
+  const key = getSummaryCacheKey(fileId, period, mode);
+  localStorage.setItem(key, JSON.stringify({
+    text,
+    timestamp: Date.now(),
+    model: state.ai.model,
+  }));
+}
+
+function clearSummaryCache(fileId, period, mode) {
+  const key = getSummaryCacheKey(fileId, period, mode);
+  localStorage.removeItem(key);
+}
+
+function updateModelDropdown() {
+  const sel = $('ai-model');
+  const models = state.ai.models || [];
+  sel.innerHTML = '';
+  for (const m of models) {
+    const opt = document.createElement('option');
+    opt.value = m;
+    opt.textContent = m;
+    sel.appendChild(opt);
+  }
+  if (models.includes(state.ai.model)) {
+    sel.value = state.ai.model;
+  }
+}
+
 function prepareContentForSummary(mode = 'all') {
   const fileId = state.cv.fileId;
   const scale = state.cv.scale || getFinestScale(activeScalesList());
@@ -1528,7 +1583,23 @@ function applyAISummaryFontSize(target = $('ai-body')) {
   target.style.setProperty('--ai-font-size', `${base}px`);
 }
 
-async function streamAISummary(content, mode) {
+function formatElapsedTime(ms) {
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${seconds}秒`;
+  const minutes = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${minutes}分${secs}秒`;
+}
+
+function stopStreamingTimer() {
+  if (state.ai.timerInterval) {
+    clearInterval(state.ai.timerInterval);
+    state.ai.timerInterval = null;
+  }
+  state.ai.streamingStartTime = null;
+}
+
+async function streamAISummary(content, mode, forceRegenerate = false) {
   if (!content) {
     showToast('没有可总结的内容', 'error');
     return;
@@ -1540,24 +1611,67 @@ async function streamAISummary(content, mode) {
     return;
   }
 
+  const fileId = state.cv.fileId;
+  const period = state.cv.period;
+
+  // Check cache
+  const cache = getSummaryCache(fileId, period, mode);
+  if (cache && !forceRegenerate) {
+    state.ai.streamingText = cache.text;
+    state.ai.summarySource = mode;
+    renderCachedSummary(cache);
+    return;
+  }
+
   state.ai.isStreaming = true;
   state.ai.summarySource = mode;
   state.ai.streamingText = '';
   state.ai.currentContent = content;
+  state.ai.streamingStartTime = Date.now();
 
   const body = $('ai-body');
   const contextInfo = $('ai-context-info');
 
-  body.innerHTML = '<div class="ai-streaming-output"></div>';
+  body.innerHTML = `
+    <div class="ai-streaming-header">
+      <span class="ai-streaming-status">正在连接...</span>
+      <span class="ai-streaming-timer" id="ai-timer">0秒</span>
+    </div>
+    <div class="ai-streaming-output"></div>
+  `;
   applyAISummaryFontSize(body);
 
   const outputEl = body.querySelector('.ai-streaming-output');
-  outputEl.innerHTML = '<span class="ai-streaming-indicator">正在生成总结...</span>';
+  const statusEl = body.querySelector('.ai-streaming-status');
+  const timerEl = $('ai-timer');
 
-  const session = state.sessions.find(s => s.id === state.cv.fileId);
-  contextInfo.innerHTML = `来源：<span>${mode === 'selected' ? '选中文本' : '全部消息'}</span> · 文件：<span>${escHtml(session?.nickname || session?.filename || '未知')}</span> · 时间段：<span>${escHtml(state.cv.period || '未知')}</span>`;
+  const session = state.sessions.find(s => s.id === fileId);
+  contextInfo.innerHTML = `来源：<span>${mode === 'selected' ? '选中文本' : '全部消息'}</span> · 文件：<span>${escHtml(session?.nickname || session?.filename || '未知')}</span> · 时间段：<span>${escHtml(period || '未知')}</span>`;
+
+  // Start timer
+  state.ai.timerInterval = setInterval(() => {
+    if (state.ai.streamingStartTime) {
+      const elapsed = Date.now() - state.ai.streamingStartTime;
+      timerEl.textContent = formatElapsedTime(elapsed);
+    }
+  }, 500);
 
   const prompt = (state.ai.customPrompt || getDefaultSummaryPrompt()).replace('{{content}}', content);
+  let firstTokenReceived = false;
+  let timeoutId = null;
+
+  // Set timeout for first token
+  const timeoutMs = state.ai.timeout || 60000;
+  timeoutId = setTimeout(() => {
+    if (!firstTokenReceived && state.ai.isStreaming) {
+      stopStreamingTimer();
+      state.ai.isStreaming = false;
+      statusEl.textContent = '超时';
+      statusEl.classList.add('ai-status-error');
+      outputEl.innerHTML = `<span class="ai-error">等待首个响应超时（${timeoutMs / 1000}秒），请检查网络或API状态</span>`;
+      showToast('请求超时', 'error');
+    }
+  }, timeoutMs);
 
   try {
     const response = await fetch(`${state.ai.baseUrl}/v1/chat/completions`, {
@@ -1570,18 +1684,25 @@ async function streamAISummary(content, mode) {
         model: state.ai.model,
         messages: [{ role: 'user', content: prompt }],
         temperature: parseFloat(state.ai.temperature),
+        max_tokens: parseInt(state.ai.maxTokens) || 2048,
         stream: true,
       }),
     });
 
     if (!response.ok) {
+      clearTimeout(timeoutId);
+      stopStreamingTimer();
+      state.ai.isStreaming = false;
       const errorText = await response.text();
-      throw new Error(`API错误 ${response.status}: ${errorText}`);
+      statusEl.textContent = '失败';
+      statusEl.classList.add('ai-status-error');
+      outputEl.innerHTML = `<span class="ai-error">API错误 ${response.status}: ${escHtml(errorText)}</span>`;
+      showToast(`生成失败: API错误 ${response.status}`, 'error');
+      return;
     }
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    outputEl.innerHTML = '';
 
     while (true) {
       const { done, value } = await reader.read();
@@ -1600,6 +1721,13 @@ async function streamAISummary(content, mode) {
           const parsed = JSON.parse(data);
           const deltaContent = parsed.choices?.[0]?.delta?.content;
           if (deltaContent) {
+            if (!firstTokenReceived) {
+              firstTokenReceived = true;
+              clearTimeout(timeoutId);
+              statusEl.textContent = '正在生成...';
+              statusEl.classList.add('ai-status-active');
+              outputEl.innerHTML = '';
+            }
             state.ai.streamingText += deltaContent;
             outputEl.textContent = state.ai.streamingText;
           }
@@ -1609,14 +1737,70 @@ async function streamAISummary(content, mode) {
       }
     }
 
+    clearTimeout(timeoutId);
+    stopStreamingTimer();
     state.ai.isStreaming = false;
+
+    // Save to cache
+    if (state.ai.streamingText) {
+      saveSummaryCache(fileId, period, mode, state.ai.streamingText);
+    }
+
+    // Update display with regenerate option
+    const elapsed = Date.now() - state.ai.streamingStartTime;
+    renderCachedSummary({
+      text: state.ai.streamingText,
+      timestamp: Date.now(),
+      model: state.ai.model,
+    }, elapsed);
+
     showToast('总结完成', 'success');
 
   } catch (err) {
+    clearTimeout(timeoutId);
+    stopStreamingTimer();
     state.ai.isStreaming = false;
+    statusEl.textContent = '失败';
+    statusEl.classList.add('ai-status-error');
     outputEl.innerHTML = `<span class="ai-error">生成失败: ${escHtml(err.message)}</span>`;
     showToast(`生成失败: ${err.message}`, 'error');
   }
+}
+
+function renderCachedSummary(cache, elapsedMs = null) {
+  const body = $('ai-body');
+  const fileId = state.cv.fileId;
+  const period = state.cv.period;
+  const mode = state.ai.summarySource;
+
+  const cacheAge = Date.now() - cache.timestamp;
+  const cacheAgeText = cacheAge < 60000 ? '刚刚' :
+    cacheAge < 3600000 ? `${Math.floor(cacheAge / 60000)}分钟前` :
+    `${Math.floor(cacheAge / 3600000)}小时前`;
+
+  body.innerHTML = `
+    <div class="ai-result-header">
+      <span class="ai-cache-info">已缓存 (${cacheAgeText} · ${escHtml(cache.model)})</span>
+      <button id="ai-regenerate-btn" class="secondary-btn-sm" title="重新生成总结">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
+          <path d="M23 4v6h-6"/>
+          <path d="M1 20v-6h6"/>
+          <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+        </svg>
+        重新生成
+      </button>
+    </div>
+    <div class="ai-streaming-output"></div>
+  `;
+  applyAISummaryFontSize(body);
+
+  const outputEl = body.querySelector('.ai-streaming-output');
+  outputEl.textContent = cache.text;
+
+  $('ai-regenerate-btn').addEventListener('click', () => {
+    clearSummaryCache(fileId, period, mode);
+    streamAISummary(state.ai.currentContent || prepareContentForSummary(mode), mode, true);
+  });
 }
 
 function navigateToAISummary(mode = 'all') {
@@ -1659,8 +1843,11 @@ function saveAISettings() {
     baseUrl: state.ai.baseUrl,
     apiKey: state.ai.apiKey,
     model: state.ai.model,
+    models: state.ai.models,
     temperature: state.ai.temperature,
     customPrompt: state.ai.customPrompt,
+    maxTokens: state.ai.maxTokens,
+    timeout: state.ai.timeout,
   }));
 }
 
@@ -1931,7 +2118,10 @@ function init() {
     $('ai-settings-modal').hidden = false;
     $('ai-base-url').value = state.ai.baseUrl;
     $('ai-api-key').value = state.ai.apiKey;
-    $('ai-custom-prompt').value = state.ai.customPrompt;
+    $('ai-custom-prompt').value = state.ai.customPrompt || getDefaultSummaryPrompt();
+    $('ai-models-list').value = (state.ai.models || []).join('\n');
+    $('ai-max-tokens').value = String(state.ai.maxTokens || 2048);
+    $('ai-timeout').value = String(state.ai.timeout || 60000);
   });
 
   $('ai-modal-close').addEventListener('click', () => {
@@ -1946,7 +2136,17 @@ function init() {
     state.ai.baseUrl = $('ai-base-url').value.trim() || 'https://api.openclawcn.net';
     state.ai.apiKey = $('ai-api-key').value.trim();
     state.ai.customPrompt = $('ai-custom-prompt').value.trim();
+    // Parse models list (newline or comma separated)
+    const modelsText = $('ai-models-list').value.trim();
+    if (modelsText) {
+      state.ai.models = modelsText.split(/[,\n]+/).map(m => m.trim()).filter(Boolean);
+    } else {
+      state.ai.models = ['glm-5阿里云特价', 'gpt-4o', 'gpt-4o-mini', 'claude-3-5-sonnet'];
+    }
+    state.ai.maxTokens = parseInt($('ai-max-tokens').value, 10) || 2048;
+    state.ai.timeout = parseInt($('ai-timeout').value, 10) || 60000;
     saveAISettings();
+    updateModelDropdown();
     $('ai-settings-modal').hidden = true;
     showToast('AI设置已保存', 'success');
   });
@@ -1962,8 +2162,7 @@ function init() {
   });
 
   loadAISettings();
-
-  $('ai-model').value = state.ai.model;
+  updateModelDropdown();
   $('ai-temperature').value = String(state.ai.temperature);
 
   setupContentWheelZones();
